@@ -1,0 +1,171 @@
+"""One configuration loader shared by the server and benchmark client."""
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import re
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CONFIG = ROOT / "benchmarks/configs/baseline.yaml"
+
+
+def local_path(value):
+    value = os.path.expandvars(os.path.expanduser(str(value)))
+    if "$" in value:
+        raise ValueError(f"Unresolved environment variable in {value!r}; source env.sh serve first")
+    path = Path(value)
+    return path if path.is_absolute() else ROOT / path
+
+
+def load_config(path):
+    config = yaml.safe_load(Path(path).read_text())
+    if not isinstance(config, dict):
+        raise ValueError("Config must be a YAML mapping")
+    for field in ("model", "precision", "system", "workloads", "request_rates", "seed"):
+        if field not in config:
+            raise ValueError(f"Missing config field: {field}")
+    for field in ("num_requests", "repeats", "total_gpus"):
+        if type(config.get(field)) is not int or config[field] < 1:
+            raise ValueError(f"{field} must be a positive integer")
+    if type(config.get("warmup_requests")) is not int or config["warmup_requests"] < 0:
+        raise ValueError("warmup_requests must be a nonnegative integer")
+    if type(config["seed"]) is not int or not 0 <= config["seed"] < 2**32:
+        raise ValueError("seed must be an integer in [0, 2**32)")
+    if config.get("streaming") is not True:
+        raise ValueError("streaming must be true")
+    if not isinstance(config["model"], str) or not config["model"]:
+        raise ValueError("model must be a nonempty string")
+    if config["precision"] not in ("bf16", "fp16", "fp32"):
+        raise ValueError("precision must be bf16, fp16 or fp32")
+    system = config["system"]
+    if not isinstance(system, dict) or system.get("type") not in ("afd", "colocated"):
+        raise ValueError("system.type must be afd or colocated")
+    if "launch_script" in system:
+        raise ValueError("Remove legacy system.launch_script; scripts/server.sh now reads this YAML")
+    if system["type"] == "afd":
+        counts = [system.get("attention_gpus"), system.get("ffn_gpus")]
+        if any(type(count) is not int or count < 1 for count in counts) or sum(counts) != config["total_gpus"]:
+            raise ValueError("Positive attention_gpus + ffn_gpus must equal total_gpus")
+        system.setdefault("connector", "P2pNcclAFDConnector")
+        system.setdefault("connector_host", "127.0.0.1")
+        system.setdefault("connector_port", 6269)
+        system.setdefault("connector_options", {})
+        reserved = {"role", "connector", "host", "port", "num_attention_ranks", "num_ffn_ranks"}
+        if not isinstance(system["connector_options"], dict) or reserved.intersection(system["connector_options"]):
+            raise ValueError("connector_options must be a mapping and cannot override generated AFD fields")
+    else:
+        system.setdefault("tensor_parallel_size", config["total_gpus"])
+        if system["tensor_parallel_size"] != config["total_gpus"]:
+            raise ValueError("Single-node colocated runner uses all total_gpus for tensor parallelism")
+    if not isinstance(config["request_rates"], list) or not config["request_rates"] or any(
+        type(rate) not in (int, float) or not math.isfinite(rate) or rate <= 0
+        for rate in config["request_rates"]
+    ) or len(set(config["request_rates"])) != len(config["request_rates"]):
+        raise ValueError("request_rates must be unique positive finite numbers")
+    if not isinstance(config["workloads"], list) or not config["workloads"]:
+        raise ValueError("At least one workload is required")
+    names = set()
+    for workload in config["workloads"]:
+        name = workload.get("name", "")
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", name) or name in names:
+            raise ValueError("Workload names must be unique filesystem-safe identifiers")
+        names.add(name)
+        for field in ("input_len", "output_len"):
+            if type(workload.get(field)) is not int or workload[field] <= 0:
+                raise ValueError(f"{name}.{field} must be a positive integer")
+    server = config.setdefault("server", {})
+    client = config.setdefault("client", {})
+    if not isinstance(server, dict) or not isinstance(client, dict):
+        raise ValueError("server and client must be mappings")
+    server_keys = {"model_path", "host", "port", "ffn_port", "env", "options", "attention_options", "ffn_options"}
+    client_keys = {"output_dir", "tokenizer", "tokenizer_revision", "require_server_manifest", "ready_timeout_s", "request_timeout_s"}
+    for name, section, keys in (("server", server, server_keys), ("client", client, client_keys)):
+        if set(section) - keys:
+            raise ValueError(f"Unknown {name} fields: {sorted(set(section) - keys)}")
+    server.setdefault("model_path", config["model"])
+    model_path = os.path.expandvars(os.path.expanduser(server["model_path"]))
+    if "$" in model_path:
+        raise ValueError("Unresolved server.model_path; source env.sh serve first")
+    if model_path.startswith(("/", ".")):
+        model_path = str(local_path(model_path).resolve())
+    server["model_path"] = model_path
+    server.setdefault("host", "127.0.0.1")
+    server.setdefault("port", 8000)
+    server.setdefault("ffn_port", 8001)
+    server.setdefault("env", {})
+    if not isinstance(server["env"], dict) or any(not isinstance(k, str) or not isinstance(v, (str, int, float, bool)) for k, v in server["env"].items()):
+        raise ValueError("server.env must map names to scalar values")
+    reserved_options = {"model", "host", "port", "dtype", "seed", "served_model_name",
+                        "tensor_parallel_size", "data_parallel_size", "additional_config"}
+    for key in ("options", "attention_options", "ffn_options"):
+        options = server.setdefault(key, {})
+        if not isinstance(options, dict) or any(not isinstance(k, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", k) for k in options):
+            raise ValueError(f"server.{key} must map underscore-separated option names to values")
+        if reserved_options.intersection(options):
+            raise ValueError(f"server.{key} overrides a dedicated configuration field")
+        if any(not isinstance(value, (str, int, float, bool, list, dict)) for value in options.values()):
+            raise ValueError(f"Invalid value in server.{key}")
+    ports = [server["port"]]
+    if system["type"] == "afd":
+        ports += [server["ffn_port"], system["connector_port"]]
+    if any(type(port) is not int or not 1 <= port <= 65535 for port in ports) or len(set(ports)) != len(ports):
+        raise ValueError("Server and connector ports must be distinct integers in [1, 65535]")
+    for workload in config["workloads"]:
+        roles = ("attention_options", "ffn_options") if system["type"] == "afd" else ("options",)
+        for role in roles:
+            options = dict(server["options"], **server[role])
+            if "max_model_len" in options and workload["input_len"] + workload["output_len"] > options["max_model_len"]:
+                raise ValueError(f"{workload['name']} exceeds server max_model_len")
+    client.setdefault("output_dir", "results")
+    client["output_dir"] = str(local_path(client["output_dir"]).resolve())
+    client.setdefault("tokenizer", model_path)
+    client["tokenizer"] = os.path.expandvars(os.path.expanduser(client["tokenizer"]))
+    if "$" in client["tokenizer"]:
+        raise ValueError("Unresolved client.tokenizer")
+    client.setdefault("tokenizer_revision", None)
+    client.setdefault("require_server_manifest", True)
+    if type(client["require_server_manifest"]) is not bool:
+        raise ValueError("client.require_server_manifest must be boolean")
+    for key, default in (("ready_timeout_s", 600), ("request_timeout_s", 300)):
+        client.setdefault(key, default)
+        if type(client[key]) not in (int, float) or not math.isfinite(client[key]) or client[key] <= 0:
+            raise ValueError(f"client.{key} must be positive and finite")
+    return config
+
+
+def base_url(config):
+    host = config["server"]["host"]
+    if host == "0.0.0.0":
+        host = "127.0.0.1"
+    return f"http://{host}:{config['server']['port']}/v1"
+
+
+def server_fingerprint(config):
+    fields = {key: config[key] for key in ("model", "precision", "seed", "total_gpus", "system", "server")}
+    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+
+
+def server_state_path(config):
+    return Path(config["client"]["output_dir"]) / ".servers" / f"{platform.node()}-{config['server']['port']}.json"
+
+
+def read_server_state(config):
+    path = server_state_path(config)
+    if not path.exists():
+        if config["client"]["require_server_manifest"]:
+            raise ValueError("No local server manifest; start scripts/server.sh with the same YAML first")
+        return None
+    state = json.loads(path.read_text())
+    if state["fingerprint"] != server_fingerprint(config):
+        raise ValueError("Server settings differ from YAML; restart server.sh with this configuration")
+    if state["status"] != "running":
+        raise ValueError("Server manifest is stopped; restart server.sh")
+    try:
+        os.kill(state["pid"], 0)
+    except ProcessLookupError as error:
+        raise ValueError("Stale server manifest; restart server.sh") from error
+    return state

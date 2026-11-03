@@ -1,0 +1,357 @@
+#!/usr/bin/env python3
+"""Shared, open-loop serving benchmark; see benchmarks/README.md."""
+import argparse
+import asyncio
+import hashlib
+import importlib.metadata
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import random
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+
+import aiohttp
+import yaml
+
+from configuration import DEFAULT_CONFIG, base_url, load_config, read_server_state, server_fingerprint
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
+
+
+def write_jsonl(path, values):
+    with path.open("w") as handle:
+        for value in values:
+            handle.write(json.dumps(value, allow_nan=False) + "\n")
+
+
+def capture(command):
+    try:
+        result = subprocess.run(command, cwd=ROOT, capture_output=True,
+                                text=True, timeout=15, check=False)
+        return {"returncode": result.returncode, "stdout": result.stdout.strip(),
+                "stderr": result.stderr.strip()}
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return {"error": str(error)}
+
+
+def stable_seed(seed, name):
+    return int.from_bytes(hashlib.sha256(f"{seed}:{name}".encode()).digest()[:8], "big")
+
+
+def make_requests(config, workload, count, token_ids, served_model, warmup=False):
+    # Independent of system, rate and repeat so comparisons reuse exact inputs.
+    rng = random.Random(stable_seed(config["seed"], workload["name"] + str(warmup)))
+    return [{"request_id": f"{'warmup' if warmup else 'request'}-{index:06d}",
+             "payload": {"model": served_model,
+                         "prompt": rng.choices(token_ids, k=workload["input_len"]),
+                         "max_tokens": workload["output_len"], "temperature": 0,
+                         "top_p": 1, "n": 1, "seed": config["seed"],
+                         "ignore_eos": True, "stream": True,
+                         "stream_options": {"include_usage": True}}}
+            for index in range(count)]
+
+
+async def sse_events(content):
+    """Parse SSE even when network chunks split lines or UTF-8 characters."""
+    data = []
+    async for raw_line in content:
+        line = raw_line.decode("utf-8").rstrip("\r\n")
+        if not line:
+            if data:
+                yield "\n".join(data)
+                data = []
+        elif line.startswith("data:"):
+            data.append(line[5:].lstrip(" "))
+    if data:
+        yield "\n".join(data)
+
+
+async def request_one(session, endpoint, request, origin, scheduled_s, timeout):
+    await asyncio.sleep(max(0, origin + scheduled_s - time.perf_counter()))
+    sent = time.perf_counter()
+    row = {"request_id": request["request_id"], "scheduled_offset_s": scheduled_s,
+           "sent_offset_s": sent - origin, "client_dispatch_lag_ms":
+           max(0, sent - origin - scheduled_s) * 1000,
+           "success": False, "error": None, "chunk_arrival_offsets_s": [],
+           "output_text": "", "usage": None, "finish_reason": None,
+           "ttft_ms": None, "tpot_ms": None, "inter_chunk_latency_ms": []}
+    try:
+        async with session.post(endpoint, json=request["payload"],
+                                timeout=aiohttp.ClientTimeout(total=timeout)) as response:
+            row["http_status"] = response.status
+            if response.status != 200:
+                raise RuntimeError(f"HTTP {response.status}: {(await response.text())[:2000]}")
+            done = False
+            async for event in sse_events(response.content):
+                if event == "[DONE]":
+                    done = True
+                    break
+                chunk = json.loads(event)
+                if chunk.get("error"):
+                    raise RuntimeError(str(chunk["error"]))
+                if chunk.get("usage"):
+                    row["usage"] = chunk["usage"]
+                for choice in chunk.get("choices", []):
+                    if choice.get("finish_reason") is not None:
+                        row["finish_reason"] = choice["finish_reason"]
+                    text = choice.get("text", "")
+                    if text:
+                        row["chunk_arrival_offsets_s"].append(time.perf_counter() - sent)
+                        row["output_text"] += text
+            if not done or row["finish_reason"] is None:
+                raise RuntimeError("Incomplete completion stream")
+            usage = row["usage"] or {}
+            if type(usage.get("completion_tokens")) is not int or usage["completion_tokens"] < 1:
+                raise RuntimeError("Missing/invalid server completion token usage")
+            if usage.get("prompt_tokens") != len(request["payload"]["prompt"]):
+                raise RuntimeError("Server prompt token count differs from requested length")
+            if usage["completion_tokens"] != request["payload"]["max_tokens"]:
+                raise RuntimeError("Server output token count differs from requested length")
+            row["success"] = True
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, RuntimeError, KeyError, TypeError) as error:
+        row["error"] = f"{type(error).__name__}: {error}"
+    row["completed_offset_s"] = time.perf_counter() - origin
+    row["e2e_latency_ms"] = (row["completed_offset_s"] - row["sent_offset_s"]) * 1000
+    arrivals = row["chunk_arrival_offsets_s"]
+    if arrivals:
+        row["ttft_ms"] = arrivals[0] * 1000
+        row["inter_chunk_latency_ms"] = [(b - a) * 1000 for a, b in zip(arrivals, arrivals[1:])]
+        tokens = (row["usage"] or {}).get("completion_tokens", 0)
+        if tokens > 1:
+            row["tpot_ms"] = (arrivals[-1] - arrivals[0]) * 1000 / (tokens - 1)
+    return row
+
+
+def distribution(values):
+    values = sorted(value for value in values if value is not None)
+    if not values:
+        return {"count": 0, "mean": None, "p50": None, "p95": None, "p99": None}
+    def percentile(q):
+        position = (len(values) - 1) * q
+        low, high = math.floor(position), math.ceil(position)
+        return values[low] + (values[high] - values[low]) * (position - low)
+    return {"count": len(values), "mean": sum(values) / len(values),
+            **{f"p{int(q * 100)}": percentile(q) for q in (.5, .95, .99)}}
+
+
+def summarize(rows, elapsed):
+    successful = [row for row in rows if row["success"]]
+    tokens = sum(row["usage"]["completion_tokens"] for row in successful)
+    return {"schema_version": 1, "measurement_duration_s": elapsed,
+            "measurement_window": "first scheduled arrival through last completion/failure",
+            "num_requests": len(rows), "completed_requests": len(successful),
+            "failed_requests": len(rows) - len(successful), "output_tokens": tokens,
+            "completed_requests_per_s": len(successful) / elapsed if elapsed else 0,
+            "output_tokens_per_s": tokens / elapsed if elapsed else 0,
+            "ttft_ms": distribution([row["ttft_ms"] for row in successful]),
+            "tpot_ms": distribution([row["tpot_ms"] for row in successful]),
+            "e2e_latency_ms": distribution([row["e2e_latency_ms"] for row in successful]),
+            "client_dispatch_lag_ms": distribution([row["client_dispatch_lag_ms"] for row in rows]),
+            "inter_chunk_latency_ms": distribution([gap for row in successful
+                                                    for gap in row["inter_chunk_latency_ms"]]),
+            "itl_ms": None,
+            "itl_note": "SSE chunks can contain multiple tokens; chunk gaps are not token ITL",
+            "status": "complete" if len(successful) == len(rows) else "failed"}
+
+
+async def wait_ready(session, base_url, model, timeout):
+    deadline = time.monotonic() + timeout
+    last_error = "not ready"
+    while time.monotonic() < deadline:
+        try:
+            async with session.get(base_url + "/models", timeout=aiohttp.ClientTimeout(total=5)) as response:
+                body = await response.json()
+                if response.status == 200 and model in [item["id"] for item in body.get("data", [])]:
+                    return
+                last_error = f"Model {model!r} not in /models response (HTTP {response.status})"
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError, TypeError) as error:
+            last_error = str(error)
+        await asyncio.sleep(1)
+    raise RuntimeError(f"Readiness timeout: {last_error}")
+
+
+async def run_case(session, args, config, workload, rate, repeat, token_ids, suite, metadata):
+    run = suite / f"{workload['name']}_r{rate:g}_repeat{repeat}"
+    run.mkdir(exist_ok=False)
+    resolved = dict(config, selected_workload=workload, selected_request_rate=rate,
+                    selected_repeat=repeat, base_url=args.base_url,
+                    served_model=args.served_model, arrival_distribution="poisson",
+                    request_timeout_s=args.request_timeout,
+                    tokenizer=args.tokenizer or config["model"],
+                    tokenizer_revision=args.tokenizer_revision,
+                    sampling={"temperature": 0, "top_p": 1, "ignore_eos": True},
+                    dataset="synthetic_random_token_ids")
+    (run / "config.yaml").write_text(yaml.safe_dump(resolved, sort_keys=False))
+    write_json(run / "metadata.json", dict(metadata, run_id=run.name, status="running"))
+    card = {"version": 1, "description": "Unoptimized serving baseline; synthetic random token IDs",
+            "hf_url": f"https://huggingface.co/{config['model']}", "trace_url": None,
+            "workload": {"model": {"phase": "serving", "precision": config["precision"]},
+                         "data": {"input_len": workload["input_len"],
+                                  "output_len": workload["output_len"],
+                                  "dataset": "synthetic_random_token_ids"}},
+            "hardware": {"xpu_spec": {"type": "GPU", "total_count": config["total_gpus"]}},
+            "Model-executor": {"framework": {"name": "vllm"}},
+            "benchmark": {"system": config["system"], "request_rate": rate,
+                          "num_requests": config["num_requests"], "repeat": repeat},
+            "metric_source": {"traces": [], "metrics_specific_trace": ["summary.json", "request_results.jsonl"]}}
+    (run / "workload_card.yaml").write_text(yaml.safe_dump(card, sort_keys=False))
+    (run / "server.log").write_text(f"Server manifest and role logs: {suite / 'server'}\n")
+    requests = make_requests(config, workload, config["num_requests"], token_ids, args.served_model)
+    rng = random.Random(stable_seed(config["seed"], workload["name"] + ":arrivals"))
+    offset = 0.0
+    for index, request in enumerate(requests):
+        if index:
+            offset += rng.expovariate(rate)
+        request["scheduled_offset_s"] = offset
+    write_jsonl(run / "requests.jsonl", requests)
+    warmup = make_requests(config, workload, config["warmup_requests"], token_ids,
+                           args.served_model, warmup=True)
+    write_jsonl(run / "warmup_requests.jsonl", warmup)
+    warmup_rows = []
+    rows = []
+    started = None
+    error = None
+    try:
+        for request in warmup:
+            result = await request_one(session, args.base_url + "/completions", request,
+                                       time.perf_counter(), 0, args.request_timeout)
+            warmup_rows.append(result)
+            if not result["success"]:
+                raise RuntimeError(f"Warm-up failed: {result['error']}")
+        started = time.perf_counter()
+        async def measure(request, handle):
+            row = await request_one(session, args.base_url + "/completions", request,
+                                    started, request["scheduled_offset_s"], args.request_timeout)
+            rows.append(row)
+            handle.write(json.dumps(row, allow_nan=False) + "\n")
+            handle.flush()
+        with (run / "request_results.jsonl").open("w") as handle:
+            async with asyncio.TaskGroup() as tasks:
+                for request in requests:
+                    tasks.create_task(measure(request, handle))
+    except BaseException as exc:
+        error = f"{type(exc).__name__}: {exc}"
+        raise
+    finally:
+        write_jsonl(run / "warmup_results.jsonl", warmup_rows)
+        (run / "request_results.jsonl").touch(exist_ok=True)
+        elapsed = time.perf_counter() - started if started is not None else 0
+        summary = summarize(rows, elapsed)
+        summary["expected_requests"] = config["num_requests"]
+        if error:
+            summary.update(status="aborted", error=error)
+        write_json(run / "summary.json", summary)
+        write_json(run / "metadata.json", dict(metadata, run_id=run.name,
+                   status=summary["status"], completed_utc=datetime.now(timezone.utc).isoformat()))
+    print(f"{run}: {summary['completed_requests']}/{len(requests)} completed, "
+          f"{summary['output_tokens_per_s']:.2f} output tokens/s", flush=True)
+    return summary["failed_requests"] == 0
+
+
+async def main_async(args):
+    config = load_config(args.config)
+    args.base_url = base_url(config)
+    args.served_model = config["model"]
+    args.output_dir = Path(config["client"]["output_dir"])
+    args.tokenizer = config["client"]["tokenizer"]
+    args.tokenizer_revision = config["client"]["tokenizer_revision"]
+    args.request_timeout = config["client"]["request_timeout_s"]
+    args.ready_timeout = config["client"]["ready_timeout_s"]
+    if args.workload:
+        config["workloads"] = [w for w in config["workloads"] if w["name"] in args.workload]
+        if {w["name"] for w in config["workloads"]} != set(args.workload):
+            raise ValueError("Unknown --workload")
+    if args.pilot:
+        config.update(num_requests=min(5, config["num_requests"]),
+                      warmup_requests=min(2, config["warmup_requests"]), repeats=1,
+                      request_rates=[config["request_rates"][0]])
+        config["workloads"] = config["workloads"][:1]
+    if args.dry_run:
+        print(yaml.safe_dump(config, sort_keys=False))
+        print("Target:", args.base_url + "/completions")
+        print("Cases:", len(config["workloads"]) * len(config["request_rates"]) * config["repeats"])
+        return 0
+    server_state = read_server_state(config)
+    from transformers import AutoTokenizer
+    tokenizer = AutoTokenizer.from_pretrained(args.tokenizer or config["model"],
+                                              revision=args.tokenizer_revision,
+                                              trust_remote_code=False)
+    token_ids = sorted(set(tokenizer.get_vocab().values()) - set(tokenizer.all_special_ids))
+    if not token_ids:
+        raise ValueError("Tokenizer has no non-special tokens")
+    suite = args.output_dir.resolve() / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+                                        + "_" + str(os.getpid()))
+    suite.mkdir(parents=True, exist_ok=False)
+    packages = {}
+    for name in ("aiohttp", "PyYAML", "transformers", "vllm", "torch"):
+        try:
+            packages[name] = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            packages[name] = None
+    metadata = {"schema_version": 1, "created_utc": datetime.now(timezone.utc).isoformat(),
+                "hostname": platform.node(), "python": sys.version, "packages": packages,
+                "git_commit": capture(["git", "rev-parse", "HEAD"]),
+                "git_status": capture(["git", "status", "--porcelain"]),
+                "hardware": capture(["nvidia-smi", "--query-gpu=index,name,memory.total,driver_version",
+                                      "--format=csv"]),
+                "server_management": "scripts/server.sh" if server_state else "external",
+                "server_fingerprint": server_fingerprint(config), "server": server_state,
+                "tokenizer_commit": tokenizer.init_kwargs.get("_commit_hash"),
+                "config_sha256": hashlib.sha256(args.config.read_bytes()).hexdigest(),
+                "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                "argv": sys.argv, "pilot": args.pilot}
+    write_json(suite / "metadata.json", metadata)
+    all_ok = True
+    server_artifacts = suite / "server"
+    server_artifacts.mkdir()
+    write_json(server_artifacts / "manifest.json", server_state)
+    try:
+        # No connector limit: requests arrive independently of server completion.
+        connector = aiohttp.TCPConnector(limit=0)
+        async with aiohttp.ClientSession(connector=connector) as session:
+            await wait_ready(session, args.base_url, args.served_model, args.ready_timeout)
+            for workload in config["workloads"]:
+                for rate in config["request_rates"]:
+                    for repeat in range(1, config["repeats"] + 1):
+                        current_server = read_server_state(config)
+                        if server_state and current_server["pid"] != server_state["pid"]:
+                            raise RuntimeError("Server restarted during the benchmark; start a fresh client run")
+                        ok = await run_case(session, args, config, workload, rate, repeat,
+                                            token_ids, suite, metadata)
+                        all_ok = all_ok and ok
+    finally:
+        if server_state:
+            for path in Path(server_state["log_dir"]).iterdir():
+                if path.is_file():
+                    shutil.copy2(path, server_artifacts / path.name)
+    return 0 if all_ok else 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--workload", action="append", help="Select workload; may be repeated")
+    parser.add_argument("--pilot", action="store_true", help="First selected workload/rate, 5 requests, 1 repeat")
+    parser.add_argument("--dry-run", action="store_true", help="Validate config and print case count; no network/model load")
+    args = parser.parse_args()
+    try:
+        return asyncio.run(main_async(args))
+    except KeyboardInterrupt:
+        return 130
+    except Exception as error:
+        print(f"Benchmark failed: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
