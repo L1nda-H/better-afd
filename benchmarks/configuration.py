@@ -4,13 +4,37 @@ import json
 import math
 import os
 from pathlib import Path
-import platform
 import re
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / "benchmarks/configs/baseline.yaml"
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()[:16]
+
+
+def experiment_name(config):
+    """Shared output group for server artifacts and client measurements."""
+    system = {key: value for key, value in config["system"].items()
+              if key not in ("connector_host", "connector_port")}
+    server = {key: value for key, value in config["server"].items()
+              if key not in ("host", "port", "ffn_port")}
+    settings = {"schema_version": 1, "model": config["model"], "precision": config["precision"],
+                "seed": config["seed"], "total_gpus": config["total_gpus"],
+                "system": system, "server": server}
+    name = (f"afd_a{system['attention_gpus']}_f{system['ffn_gpus']}" if system["type"] == "afd"
+            else f"colocated_tp{system['tensor_parallel_size']}")
+    options = config["server"]["options"]
+    for key, label in (("enable_dbo", "dbo"), ("enable_prefix_caching", "prefix"),
+                       ("max_num_seqs", "seqs"), ("max_num_batched_tokens", "batch")):
+        if key in options:
+            value = options[key]
+            value = ("on" if value else "off") if isinstance(value, bool) else str(value)
+            name += "_" + label + "-" + re.sub(r"[^A-Za-z0-9.-]", "-", value)[:20]
+    return name + "__" + fingerprint(settings)
 
 
 def local_path(value):
@@ -150,7 +174,7 @@ def server_fingerprint(config):
 
 
 def server_state_path(config):
-    return Path(config["client"]["output_dir"]) / ".servers" / f"{platform.node()}-{config['server']['port']}.json"
+    return Path(config["client"]["output_dir"]) / experiment_name(config) / "server" / "manifest.json"
 
 
 def read_server_state(config):

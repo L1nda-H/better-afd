@@ -24,7 +24,7 @@ num_requests: 200
 warmup_requests: 20
 # Offered requests per second; validate this initial grid with a pilot run.
 request_rates: [1, 2, 4, 8]
-repeats: 3
+repeats: 1
 streaming: true
 
 system:

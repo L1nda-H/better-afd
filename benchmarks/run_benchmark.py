@@ -6,11 +6,9 @@ import hashlib
 import importlib.metadata
 import json
 import math
-import os
 from pathlib import Path
 import platform
 import random
-import shutil
 import subprocess
 import sys
 import time
@@ -19,9 +17,31 @@ from datetime import datetime, timezone
 import aiohttp
 import yaml
 
-from configuration import DEFAULT_CONFIG, base_url, load_config, read_server_state, server_fingerprint
+from configuration import (DEFAULT_CONFIG, base_url, experiment_name, fingerprint,
+                           load_config, read_server_state, server_fingerprint)
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def case_name(config, workload, rate, repeat, pilot=False):
+    settings = {"schema_version": 1, "workload": workload, "request_rate": float(rate),
+            "repeat": repeat, "num_requests": config["num_requests"],
+            "warmup_requests": config["warmup_requests"], "seed": config["seed"],
+            "tokenizer": config["client"]["tokenizer"],
+            "tokenizer_revision": config["client"]["tokenizer_revision"],
+            "request_timeout_s": config["client"]["request_timeout_s"], "pilot": pilot}
+    name = (f"{workload['name']}_in{workload['input_len']}_out{workload['output_len']}"
+            f"_r{rate:g}_n{config['num_requests']}_repeat{repeat}")
+    return name + "__" + fingerprint(settings)
+
+
+def case_complete(run):
+    """The directory name identifies the settings; the summary marks completion."""
+    try:
+        summary = json.loads((run / "summary.json").read_text())
+        return isinstance(summary, dict) and summary.get("status") == "complete"
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def write_json(path, value):
@@ -181,8 +201,9 @@ async def wait_ready(session, base_url, model, timeout):
 
 
 async def run_case(session, args, config, workload, rate, repeat, token_ids, suite, metadata):
-    run = suite / f"{workload['name']}_r{rate:g}_repeat{repeat}"
-    run.mkdir(exist_ok=False)
+    run = suite / case_name(config, workload, rate, repeat, args.pilot)
+    run.mkdir(exist_ok=True)
+    (run / "request_results.jsonl").write_text("")
     resolved = dict(config, selected_workload=workload, selected_request_rate=rate,
                     selected_repeat=repeat, base_url=args.base_url,
                     served_model=args.served_model, arrival_distribution="poisson",
@@ -205,7 +226,6 @@ async def run_case(session, args, config, workload, rate, repeat, token_ids, sui
                           "num_requests": config["num_requests"], "repeat": repeat},
             "metric_source": {"traces": [], "metrics_specific_trace": ["summary.json", "request_results.jsonl"]}}
     (run / "workload_card.yaml").write_text(yaml.safe_dump(card, sort_keys=False))
-    (run / "server.log").write_text(f"Server manifest and role logs: {suite / 'server'}\n")
     requests = make_requests(config, workload, config["num_requests"], token_ids, args.served_model)
     rng = random.Random(stable_seed(config["seed"], workload["name"] + ":arrivals"))
     offset = 0.0
@@ -216,8 +236,6 @@ async def run_case(session, args, config, workload, rate, repeat, token_ids, sui
     write_jsonl(run / "requests.jsonl", requests)
     warmup = make_requests(config, workload, config["warmup_requests"], token_ids,
                            args.served_model, warmup=True)
-    write_jsonl(run / "warmup_requests.jsonl", warmup)
-    warmup_rows = []
     rows = []
     started = None
     error = None
@@ -225,7 +243,6 @@ async def run_case(session, args, config, workload, rate, repeat, token_ids, sui
         for request in warmup:
             result = await request_one(session, args.base_url + "/completions", request,
                                        time.perf_counter(), 0, args.request_timeout)
-            warmup_rows.append(result)
             if not result["success"]:
                 raise RuntimeError(f"Warm-up failed: {result['error']}")
         started = time.perf_counter()
@@ -243,8 +260,6 @@ async def run_case(session, args, config, workload, rate, repeat, token_ids, sui
         error = f"{type(exc).__name__}: {exc}"
         raise
     finally:
-        write_jsonl(run / "warmup_results.jsonl", warmup_rows)
-        (run / "request_results.jsonl").touch(exist_ok=True)
         elapsed = time.perf_counter() - started if started is not None else 0
         summary = summarize(rows, elapsed)
         summary["expected_requests"] = config["num_requests"]
@@ -280,6 +295,21 @@ async def main_async(args):
         print(yaml.safe_dump(config, sort_keys=False))
         print("Target:", args.base_url + "/completions")
         print("Cases:", len(config["workloads"]) * len(config["request_rates"]) * config["repeats"])
+        print("Experiment:", args.output_dir / experiment_name(config))
+        return 0
+    suite = args.output_dir.resolve() / experiment_name(config)
+    suite.mkdir(parents=True, exist_ok=True)
+    pending = []
+    for workload in config["workloads"]:
+        for rate in config["request_rates"]:
+            for repeat in range(1, config["repeats"] + 1):
+                run = suite / case_name(config, workload, rate, repeat, args.pilot)
+                if case_complete(run):
+                    print(f"Skipping completed case: {run}", flush=True)
+                else:
+                    pending.append((workload, rate, repeat))
+    if not pending:
+        print(f"All selected cases are complete: {suite}", flush=True)
         return 0
     server_state = read_server_state(config)
     from transformers import AutoTokenizer
@@ -289,9 +319,6 @@ async def main_async(args):
     token_ids = sorted(set(tokenizer.get_vocab().values()) - set(tokenizer.all_special_ids))
     if not token_ids:
         raise ValueError("Tokenizer has no non-special tokens")
-    suite = args.output_dir.resolve() / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
-                                        + "_" + str(os.getpid()))
-    suite.mkdir(parents=True, exist_ok=False)
     packages = {}
     for name in ("aiohttp", "PyYAML", "transformers", "vllm", "torch"):
         try:
@@ -309,31 +336,21 @@ async def main_async(args):
                 "tokenizer_commit": tokenizer.init_kwargs.get("_commit_hash"),
                 "config_sha256": hashlib.sha256(args.config.read_bytes()).hexdigest(),
                 "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-                "argv": sys.argv, "pilot": args.pilot}
+                "argv": sys.argv, "pilot": args.pilot,
+                "server_artifacts": str(suite / "server") if server_state else None}
     write_json(suite / "metadata.json", metadata)
     all_ok = True
-    server_artifacts = suite / "server"
-    server_artifacts.mkdir()
-    write_json(server_artifacts / "manifest.json", server_state)
-    try:
-        # No connector limit: requests arrive independently of server completion.
-        connector = aiohttp.TCPConnector(limit=0)
-        async with aiohttp.ClientSession(connector=connector) as session:
-            await wait_ready(session, args.base_url, args.served_model, args.ready_timeout)
-            for workload in config["workloads"]:
-                for rate in config["request_rates"]:
-                    for repeat in range(1, config["repeats"] + 1):
-                        current_server = read_server_state(config)
-                        if server_state and current_server["pid"] != server_state["pid"]:
-                            raise RuntimeError("Server restarted during the benchmark; start a fresh client run")
-                        ok = await run_case(session, args, config, workload, rate, repeat,
-                                            token_ids, suite, metadata)
-                        all_ok = all_ok and ok
-    finally:
-        if server_state:
-            for path in Path(server_state["log_dir"]).iterdir():
-                if path.is_file():
-                    shutil.copy2(path, server_artifacts / path.name)
+    # No connector limit: requests arrive independently of server completion.
+    connector = aiohttp.TCPConnector(limit=0)
+    async with aiohttp.ClientSession(connector=connector) as session:
+        await wait_ready(session, args.base_url, args.served_model, args.ready_timeout)
+        for workload, rate, repeat in pending:
+            current_server = read_server_state(config)
+            if server_state and current_server["pid"] != server_state["pid"]:
+                raise RuntimeError("Server restarted during the benchmark; start a fresh client run")
+            ok = await run_case(session, args, config, workload, rate, repeat,
+                                token_ids, suite, metadata)
+            all_ok = all_ok and ok
     return 0 if all_ok else 1
 
 

@@ -2,8 +2,6 @@
 """Start configured vLLM roles in an existing single-node GPU allocation."""
 import argparse
 from contextlib import ExitStack
-from datetime import datetime, timezone
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -94,11 +92,6 @@ def serve(config, config_path):
     state_path = server_state_path(config)
     state_path.parent.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
-        lock = stack.enter_context(state_path.with_suffix(".lock").open("a"))
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise ValueError("A server launcher already owns this API port") from error
         ports = [(server["host"], server["port"])]
         if system["type"] == "afd":
             ports += [(server["host"], server["ffn_port"]),
@@ -106,9 +99,7 @@ def serve(config, config_path):
         for host, port in ports:
             with socket.socket() as probe:
                 probe.bind((host, port))
-        log_dir = Path(config["client"]["output_dir"]) / "servers" / (
-            datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ") + f"_{os.getpid()}")
-        log_dir.mkdir(parents=True, exist_ok=False)
+        log_dir = state_path.parent
         (log_dir / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
         (log_dir / "commands.json").write_text(json.dumps(commands, indent=2) + "\n")
         state = {"pid": os.getpid(), "status": "running", "config_path": str(config_path.resolve()),
