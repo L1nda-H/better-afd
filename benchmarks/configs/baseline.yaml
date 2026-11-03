@@ -57,7 +57,7 @@ server:
   ffn_options: {}
 
 client:
-  output_dir: ${AFD_WORK}/runs/benchmarks
+  output_dir: results
   # Defaults to server.model_path, so compute nodes can use the local tokenizer.
   tokenizer_revision: null
   ready_timeout_s: 600
