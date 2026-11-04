@@ -341,16 +341,17 @@ async def main_async(args):
     write_json(suite / "metadata.json", metadata)
     all_ok = True
     # No connector limit: requests arrive independently of server completion.
-    connector = aiohttp.TCPConnector(limit=0)
-    async with aiohttp.ClientSession(connector=connector) as session:
-        await wait_ready(session, args.base_url, args.served_model, args.ready_timeout)
-        for workload, rate, repeat in pending:
-            current_server = read_server_state(config)
-            if server_state and current_server["pid"] != server_state["pid"]:
-                raise RuntimeError("Server restarted during the benchmark; start a fresh client run")
+    for workload, rate, repeat in pending:
+        current_server = read_server_state(config)
+        if server_state and current_server["pid"] != server_state["pid"]:
+            raise RuntimeError("Server restarted during the benchmark; start a fresh client run")
+        # Close the connection pool before preparing the next case.
+        connector = aiohttp.TCPConnector(limit=0)
+        async with aiohttp.ClientSession(connector=connector) as session:
+            await wait_ready(session, args.base_url, args.served_model, args.ready_timeout)
             ok = await run_case(session, args, config, workload, rate, repeat,
                                 token_ids, suite, metadata)
-            all_ok = all_ok and ok
+        all_ok = all_ok and ok
     return 0 if all_ok else 1
 
 
