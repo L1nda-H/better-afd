@@ -13,7 +13,7 @@ Pinned stack (`source env.sh serve`): Python 3.12.16, vLLM 0.30.0+cu129, PyTorch
 ```bash
 salloc -A <account> -C "gpu&hbm80g" -q interactive -N 1 --gpus 4 -t 01:00:00
 cd ~/better-afd
-bash scripts/colocated/serve.sh        # wait for "Application startup complete."
+bash colocation/scripts/serve.sh        # wait for "Application startup complete."
 ```
 
 `serve.sh` handles two Perlmutter-specific issues:
@@ -30,7 +30,7 @@ ssh perlmutter
 srun --jobid=<JOBID> --overlap --nodes=1 --ntasks=1 --pty bash -l
 cd ~/better-afd
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/health    # expect 200
-NUM_PROMPTS=1000 bash scripts/colocated/sweep.sh
+NUM_PROMPTS=1000 bash colocation/scripts/sweep.sh
 ```
 
 Defaults: rates `1 2 4 8` req/s (Poisson arrivals), temperature 0, seed 42 (same prompt sample at
@@ -49,7 +49,7 @@ Outputs go to `$AFD_WORK/results/colocated/<TAG>-<JOBID>/`:
 | `summary.csv` | one row per rate: throughput, TTFT/TPOT/ITL/E2EL mean and percentiles |
 
 Regenerate a summary at any time with
-`python scripts/colocated/summarize.py $AFD_WORK/results/colocated/<dir>`.
+`python colocation/scripts/summarize.py $AFD_WORK/results/colocated/<dir>`.
 
 Each rate saves its own JSON, so if the allocation expires partway through, the rates that already
 finished are kept.

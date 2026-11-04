@@ -70,7 +70,7 @@ Keep these runs only as a pilot and label them as contaminated. Do not report th
 
 | Change | File | Why |
 | --- | --- | --- |
-| Concurrency sweep mode: `MAX_CONCURRENCY="1 2 4 … 256"` with `--request-rate inf` | `scripts/colocated/sweep.sh` | Closed-loop points give a clean frontier and reach saturation; Poisson rates are for SLO and goodput |
+| Concurrency sweep mode: `MAX_CONCURRENCY="1 2 4 … 256"` with `--request-rate inf` | `colocation/scripts/sweep.sh` | Closed-loop points give a clean frontier and reach saturation; Poisson rates are for SLO and goodput |
 | Extend default rates to `1 2 4 8 12 16 24 32 48 64 inf` | `sweep.sh` | Find the knee and the max-throughput point |
 | `DATASET=sharegpt\|random` + `ISL`/`OSL` (`--random-input-len/--random-output-len`) | `sweep.sh` | Separate prefill-heavy from decode-heavy |
 | Warmup: about 32 requests discarded before each point | `sweep.sh` | Takes CUDA graph capture and JIT out of the first point |
@@ -78,7 +78,7 @@ Keep these runs only as a pilot and label them as contaminated. Do not report th
 | `--goodput ttft:<ms> tpot:<ms>` | `sweep.sh` | Goodput under SLOs from the same run |
 | Use `$SERVED_NAME` and write the **real** server config into metadata (`TP`, `DP`, `EP`, knobs) instead of a hard-coded `tp=4` | `sweep.sh` | Metadata will be wrong once we sweep configs |
 | Save the server log next to the results and parse KV capacity and prefix-hit rate | `serve.sh` | Provenance, plus catching contamination automatically |
-| Add p90/p95, `request_goodput`, `output_tok_s_per_gpu`, `tok_s_per_user = 1000/mean_tpot` | `scripts/colocated/summarize.py` | Pareto axes and SLO metrics |
+| Add p90/p95, `request_goodput`, `output_tok_s_per_gpu`, `tok_s_per_user = 1000/mean_tpot` | `colocation/scripts/summarize.py` | Pareto axes and SLO metrics |
 | New `scripts/analysis/frontier.py`: merge summaries, compute the Pareto envelope, plot | new | Main figure |
 
 ### Phase 1: valid TP=4 reference (about one 2-hour allocation)
