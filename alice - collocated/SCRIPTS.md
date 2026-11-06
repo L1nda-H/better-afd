@@ -56,7 +56,7 @@ CONFIG=c3_dp4ep SWEEPS="sharegpt:conc:42 sharegpt:rate:42" \
 - **Modes:** `conc` is closed loop (`--request-rate inf --max-concurrency N`) and gives the frontier.
   `rate` is Poisson arrivals and gives latency and goodput.
 - **Prompts per point:** `max(PROMPT_FLOOR, 10 x concurrency)` or `max(PROMPT_FLOOR, 120 s x rate)`.
-- **Rate sweeps stop** after the first point below 90% of the offered rate.
+- **Rate sweeps stop** after the first point with p50 TTFT over 10 s.
 - **Prefix caching is off** so that replaying a seed cannot skip prefill. `summary.csv` records the
   hit rate from the server log.
 - **`--ignore-eos`** makes output length identical across systems, as in the AFD runs.

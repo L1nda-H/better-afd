@@ -33,8 +33,10 @@ c3_dp4ep|MAX_NUM_SEQS=512 MAX_BATCHED_TOKENS=16384|sharegpt:conc:42" ;;
 c5_dp4|MAX_NUM_SEQS=512 MAX_BATCHED_TOKENS=16384|sharegpt:conc:42
 c1_tp4|MAX_NUM_SEQS=2048 MAX_BATCHED_TOKENS=16384|sharegpt:conc:42
 c1_tp4|MAX_NUM_SEQS=2048 MAX_BATCHED_TOKENS=32768|sharegpt:conc:42" ;;
-  final-a|final-b|final-c)
+  final-a|final-b|final-c|mid)
     # Final numbers at the tuned settings from the tune stages. Split to fit 4-hour interactive allocations.
+    # mid reorders the work for the midpoint review, most useful first. It stops at concurrency 2048:
+    # estimated steady-state throughput does not rise past that, and TPOT doubles.
     export RESULTS_ROOT="$ROOT/final"
     TP="MAX_NUM_SEQS=1024 MAX_BATCHED_TOKENS=${TP_BATCHED:-16384}"
     DP="MAX_NUM_SEQS=1024 MAX_BATCHED_TOKENS=16384"
@@ -42,7 +44,13 @@ c1_tp4|MAX_NUM_SEQS=2048 MAX_BATCHED_TOKENS=32768|sharegpt:conc:42" ;;
     C_DP="LEVELS=1,2,4,8,16,32,64,128,256,512,1024,2048,4096"
     R="LEVELS=1,2,4,8,16,32,48,64,96,128"
     W="LEVELS=1,4,16,64,256,1024 PROMPT_FLOOR=100"
+    M="LEVELS=1,2,4,8,16,32,64,128,256,512,1024,2048"
     case "$STAGE" in
+      mid) PLAN="c3_dp4ep|$DP $M|sharegpt:conc:42
+c5_dp4|$DP $M|sharegpt:conc:42
+c3_dp4ep|$DP $R|sharegpt:rate:42
+c1_tp4|$TP $R|sharegpt:rate:42
+c3_dp4ep|$DP $M|sharegpt:conc:43 sharegpt:conc:44" ;;
       final-a) PLAN="c1_tp4|$TP $C_TP|sharegpt:conc:42" ;;
       final-b) PLAN="c3_dp4ep|$DP $C_DP|sharegpt:conc:42 sharegpt:conc:43 sharegpt:conc:44
 c1_tp4|$TP $C_TP|sharegpt:conc:43 sharegpt:conc:44

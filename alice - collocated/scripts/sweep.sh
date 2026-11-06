@@ -5,7 +5,8 @@
 # MODE:     conc (closed loop, --request-rate inf + --max-concurrency) | rate (Poisson arrivals)
 # Prompt count per point scales with load:
 #   conc: max(PROMPT_FLOOR, 10 x concurrency)     rate: max(PROMPT_FLOOR, 120 s x rate)
-# Rate sweeps stop after the first point below 90% of the offered rate (the queue only grows past that).
+# Rate sweeps stop after the first point with p50 TTFT over 10 s (the queue is growing). Achieved/offered
+# is not usable here: it counts the drain tail, so it reads below 90% well before saturation.
 # Overridable: PROMPT_FLOOR (500), NUM_PROMPTS (fixed count), WARMUPS (32), PORT (8000), POINT_TIMEOUT (1500 s)
 set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -63,9 +64,9 @@ for lv in $LEVELS; do
   echo "=== $name exit=$rc end=$(date -Is)"
   [ "$rc" = 0 ] || { echo "point failed, ending sweep"; tail -5 "$OUT/$name.log"; break; }
   if [ "$MODE" = rate ]; then
-    python - "$OUT/$name.json" "$lv" <<'PY' || { echo "=== below 90% of offered rate: past saturation, stopping"; break; }
+    python - "$OUT/$name.json" "$lv" <<'PY' || { echo "=== p50 TTFT over 10 s: past saturation, stopping"; break; }
 import json, sys
-sys.exit(0 if json.load(open(sys.argv[1]))["request_throughput"] >= 0.9 * float(sys.argv[2]) else 1)
+sys.exit(0 if json.load(open(sys.argv[1]))["p50_ttft_ms"] < 10000 else 1)
 PY
   fi
 done
