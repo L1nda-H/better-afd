@@ -36,15 +36,18 @@ def build_commands(config, devices):
         raise ValueError("Not enough distinct visible GPUs for total_gpus")
     common = ["vllm", "serve", server["model_path"], "--served-model-name", config["model"],
               "--dtype", {"bf16": "bfloat16", "fp16": "float16", "fp32": "float32"}[config["precision"]],
-              "--seed", str(config["seed"]), "--host", server["host"], "--data-parallel-size", "1"]
+              "--seed", str(config["seed"]), "--host", server["host"]]
+    dp = system.get("data_parallel_size", 1)
     roles = [("colocated", devices[:config["total_gpus"]], server["port"])]
     if system["type"] == "afd":
         split = system["attention_gpus"]
+        dp = system.get("role_data_parallel_size", 1)
         roles = [("attention", devices[:split], server["port"]),
                  ("ffn", devices[split:config["total_gpus"]], server["ffn_port"])]
     commands = []
     for role, role_devices, port in roles:
-        args = common + ["--tensor-parallel-size", str(len(role_devices)), "--port", str(port)]
+        args = common + ["--data-parallel-size", str(dp),
+                         "--tensor-parallel-size", str(len(role_devices) // dp), "--port", str(port)]
         options = dict(server["options"])
         if role != "colocated":
             options.update(server[f"{role}_options"])

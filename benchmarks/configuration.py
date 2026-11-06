@@ -25,9 +25,13 @@ def experiment_name(config):
     settings = {"schema_version": 1, "model": config["model"], "precision": config["precision"],
                 "seed": config["seed"], "total_gpus": config["total_gpus"],
                 "system": system, "server": server}
-    name = (f"afd_a{system['attention_gpus']}_f{system['ffn_gpus']}" if system["type"] == "afd"
+    afd = system["type"] == "afd"
+    name = (f"afd_a{system['attention_gpus']}_f{system['ffn_gpus']}" if afd
             else f"colocated_tp{system['tensor_parallel_size']}")
-    options = config["server"]["options"]
+    dp = system.get("role_data_parallel_size" if afd else "data_parallel_size", 1)
+    if dp > 1:
+        name += f"_dp{dp}"
+    options = dict(config["server"]["options"], **(config["server"]["attention_options"] if afd else {}))
     for key, label in (("enable_dbo", "dbo"), ("enable_prefix_caching", "prefix"),
                        ("max_num_seqs", "seqs"), ("max_num_batched_tokens", "batch")):
         if key in options:
@@ -81,10 +85,16 @@ def load_config(path):
         reserved = {"role", "connector", "host", "port", "num_attention_ranks", "num_ffn_ranks"}
         if not isinstance(system["connector_options"], dict) or reserved.intersection(system["connector_options"]):
             raise ValueError("connector_options must be a mapping and cannot override generated AFD fields")
+        role_dp = system.get("role_data_parallel_size", 1)
+        if type(role_dp) is not int or role_dp < 1 or any(count % role_dp for count in counts):
+            raise ValueError("role_data_parallel_size must evenly divide attention_gpus and ffn_gpus")
     else:
-        system.setdefault("tensor_parallel_size", config["total_gpus"])
-        if system["tensor_parallel_size"] != config["total_gpus"]:
-            raise ValueError("Single-node colocated runner uses all total_gpus for tensor parallelism")
+        dp = system.get("data_parallel_size", 1)
+        if type(dp) is not int or dp < 1 or config["total_gpus"] % dp:
+            raise ValueError("data_parallel_size must evenly divide total_gpus")
+        system.setdefault("tensor_parallel_size", config["total_gpus"] // dp)
+        if system["tensor_parallel_size"] * dp != config["total_gpus"]:
+            raise ValueError("Colocated tensor_parallel_size * data_parallel_size must equal total_gpus")
     if not isinstance(config["request_rates"], list) or not config["request_rates"] or any(
         type(rate) not in (int, float) or not math.isfinite(rate) or rate <= 0
         for rate in config["request_rates"]
