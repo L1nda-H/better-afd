@@ -1,0 +1,6 @@
+workload,variant,level,seeds,output_throughput,output_tok_s_per_gpu,throughput_cv_pct,tok_s_per_user,steady_frac,p50_ttft_ms,p99_ttft_ms,p50_tpot_ms,p99_tpot_ms
+sharegpt,c5_dp4,512,1,11861.47,2965.37,,24.88,0.86,141.73,1727.5,39.58,78.98
+sharegpt,c3_dp4ep,512,1,11299.1,2824.78,,23.94,0.86,145.12,2013.97,41.68,82.85
+sharegpt,c4_tp2dp2,512,1,10207.51,2551.88,,21.27,0.88,168.65,2612.58,47.35,79.35
+sharegpt,c1_tp4,256,1,8764.6,2191.15,,37.01,0.84,127.88,2078.01,26.26,69.1
+sharegpt,c2_tp4ep,256,1,8381.8,2095.45,,35.39,0.84,124.88,2011.04,27.26,68.91
