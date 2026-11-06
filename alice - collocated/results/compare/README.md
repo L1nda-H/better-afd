@@ -76,3 +76,15 @@ is gone in the tuned runs (97 against 85 ms at r2).
   (TTFT p50 2.5 s) against r96 (0.2 s) shows this. Use the sustained table for capacity.
 - Synthetic prompts, one model, one node, one seed. No profile yet, so causes are hypotheses: AFD prefill has 2
   attention GPUs against 4, which fits the 0.53 ratio; the low-load TPOT gap fits per-layer transfer cost.
+
+## ShareGPT colocated results (`../final`)
+
+- Peak (closed-loop, concurrency 2048 unless noted): DP4 25,994 tok/s (1 seed); DP4+EP 24,444 (3 seeds, CV 1.9%);
+  TP4 14,203 at concurrency 1024 (1 seed). DP peaks are at the top tested level, so they may not be the ceiling.
+- Plain DP4 is about 6% above DP4+EP on one seed. If that holds, the compare runs above did not use the strongest
+  colocated config, so AFD's gap would be slightly larger, not smaller.
+- Poisson rate sweep: TP4 and DP4+EP tie on interactive goodput (43.1 and 42.4 req/s, both at r48). DP4+EP is ahead
+  on relaxed goodput (91.5 against 54.7 req/s). TP4 has lower TPOT at low load (4.1 against 6.3 ms at r1).
+- DP4+EP had 2 and 4 failed requests at r64 and r96; these were not investigated.
+- Cross-check: DP4+EP on ShareGPT (about 217 output tokens per request) gives 9,422 tok/s at r48 and 17,991 at r96.
+  Chat in this comparison (256 tokens) gives 10,911 and 17,000 (r96 is a short burst). The two harnesses roughly agree.

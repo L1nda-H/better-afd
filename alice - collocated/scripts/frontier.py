@@ -184,7 +184,7 @@ def main(root, out):
     for (w, v), d in rate.groupby(["workload", "variant"]):
         slo.append({"workload": w, "variant": v, "max_goodput_interactive": d.goodput_interactive.max(),
                     "max_goodput_relaxed": d.goodput_relaxed.max(),
-                    "max_sustained_rate": d[d.request_throughput >= 0.9 * d.level.astype(float)].level.max()})
+                    "max_sustained_rate": d[d.p50_ttft_ms <= 10000].level.astype(float).max()})
     if slo:
         pd.DataFrame(slo).round(2).to_csv(os.path.join(out, "slo_table.csv"), index=False)
 

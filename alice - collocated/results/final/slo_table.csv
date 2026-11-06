@@ -1,0 +1,3 @@
+workload,variant,max_goodput_interactive,max_goodput_relaxed,max_sustained_rate
+sharegpt,c1_tp4-q1024b16384,43.14,54.73,64.0
+sharegpt,c3_dp4ep-q1024b16384,42.37,91.46,128.0
