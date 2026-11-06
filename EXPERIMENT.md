@@ -1,0 +1,58 @@
+# Run a YAML benchmark
+
+Assumes the environment and model are installed (see [SETUP.md](SETUP.md)).
+Use the same YAML in both terminals; replace `<config>`, `<account>`, and
+`<allocated-node>` below.
+
+1. **Terminal 1 — allocate GPUs** from a Perlmutter login node. Match both GPU
+   counts below to the YAML's `total_gpus` (four in this example):
+
+   ```bash
+   salloc -N 1 -C 'gpu&hbm40g' --gpus-per-node 4 -q interactive -t 01:00:00 -A m4999
+   hostname
+   ```
+
+2. **Terminal 1 — start the server** on the allocated node:
+
+   ```bash
+   cd /global/u1/l/llh87/CS5470/better-afd
+   source env.sh serve
+   module load cudatoolkit/12.9
+   bash scripts/server.sh benchmarks/configs/<config>.yaml
+   ```
+
+   Leave this running.
+
+3. **Terminal 2 — connect to the same node**, using the hostname printed above,
+   then run the client:
+
+   ```bash
+   ssh <allocated-node>
+   cd /global/u1/l/llh87/CS5470/better-afd
+   source env.sh serve
+   module load cudatoolkit/12.9
+
+   bash scripts/client.sh benchmarks/configs/<config>.yaml
+   ```
+
+   The client waits for model readiness. Results go to YAML's `client.output_dir`
+   (default: `results/`).
+
+4. **Finish:** stop the server with Ctrl-C in Terminal 1, then release the compute
+   allocation from that terminal:
+
+   ```bash
+   scancel "$SLURM_JOB_ID"
+   ```
+
+   Alternatively, from a login terminal, find the allocation and cancel it:
+
+   ```bash
+   squeue -u "$USER"
+   scancel <job-id>
+   ```
+
+   Exit Terminal 2's SSH session when done.
+
+Restart the server after changing serving settings in the YAML. Run one benchmark
+client at a time. See [benchmarks/README.md](benchmarks/README.md) for details.
