@@ -229,6 +229,12 @@ tuned comparison.
 
 ---
 
+### AFD comparison (2026-11-06)
+
+Results and limits are in `results/compare/README.md`. Baseline AFD (2A2F) trails colocated on throughput and
+interactive goodput on all three workloads; its few latency wins are listed there. Next: profile both systems, then
+tune AFD (11/16).
+
 ## 9. Checklist
 
 - [x] Phase 0 harness changes merged

@@ -1,0 +1,4 @@
+workload,rate,n,identical_requests,compared,exact_match,exact_frac,mean_common_prefix
+chat_in256_out256,96.0,4000,True,4000,3015,0.75375,0.7627892656584998
+decode_heavy_in128_out512,96.0,4000,True,4000,2841,0.71025,0.7178014494439569
+prefill_heavy_in2048_out128,96.0,4000,True,4000,3148,0.787,0.7982212672278901

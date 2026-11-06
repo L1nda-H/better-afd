@@ -1,0 +1,102 @@
+# Shared benchmark specification for matched AFD and colocated runs.
+# Both scripts/server.sh and scripts/client.sh read this file.
+#
+# To switch systems, change system.type below and restart the server. Everything
+# else stays the same, so both systems get identical requests and arrival times.
+# Run both on the same node type. Use gpu&hbm80g: the colocated tuning data in
+# "alice - collocated" was measured there.
+model: deepseek-ai/DeepSeek-V2-Lite
+precision: bf16
+seed: 42
+total_gpus: 4
+
+# Synthetic workload lengths are measured in tokens.
+# Reuse identical generated requests across serving systems.
+workloads:
+  # About the mean ShareGPT request, so results can be checked against the
+  # colocated sweeps in "alice - collocated/results".
+  - name: chat
+    input_len: 256
+    output_len: 256
+  - name: prefill_heavy
+    input_len: 2048
+    output_len: 128
+  - name: decode_heavy
+    input_len: 128
+    output_len: 512
+
+# Counts apply separately to each workload, request rate, and repeat.
+# Exclude warm-up requests from measured results.
+num_requests: 1500
+# Warm-up requests run one at a time before every case, so keep this small.
+warmup_requests: 5
+# Offered requests per second. The range is sized to pass saturation for the
+# eager settings below. Run repeats: 1 first; raising it later adds only the new
+# repeats. Repeats replay identical requests, so they measure run-to-run noise.
+request_rates: [16, 48, 96]
+repeats: 3
+streaming: true
+
+system:
+  type: afd                    # afd | colocated
+  # afd: DP2/TP1 per role, the AFD layout closest to colocated DP4+EP.
+  attention_gpus: 2
+  ffn_gpus: 2
+  role_data_parallel_size: 2
+  connector: P2pNcclAFDConnector
+  connector_host: 127.0.0.1
+  connector_port: 6269
+  connector_options: {}
+  # colocated: DP4+EP. Set to 1 for TP4, which wins at low concurrency.
+  data_parallel_size: 4
+
+server:
+  # env.sh sets MODEL_PATH to the downloaded checkpoint on scratch.
+  model_path: ${MODEL_PATH}
+  host: 127.0.0.1
+  port: 8000       # Assignment-style default: client sends requests here.
+  ffn_port: 8001   # Separate HTTP listener; the client does not target it.
+  env:
+    VLLM_USE_V2_MODEL_RUNNER: "1"
+    VLLM_USE_FLASHINFER_SAMPLER: "0"
+    HF_HUB_OFFLINE: "1"
+    # Compile caches on $HOME or $PSCRATCH cause file-locking errors.
+    TRITON_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/triton
+    TORCHINDUCTOR_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/torchinductor
+    VLLM_CACHE_ROOT: /tmp/$USER-afd-$SLURM_JOB_ID/vllm
+  # Names map directly to vLLM CLI flags; false emits --no-<flag>.
+  # max_num_seqs and max_num_batched_tokens are per engine, so these colocated
+  # values (4 engines) match the AFD values below (2 Attention engines):
+  # 128 running requests and 2048 batched tokens in total on both systems.
+  options:
+    max_num_seqs: 32
+    max_num_batched_tokens: 512
+    max_model_len: 4096
+    gpu_memory_utilization: 0.85
+    enable_expert_parallel: true
+    # The next two match the AFD run validated on A100 (ec769-afd-baseline).
+    api_server_count: 1
+    async_scheduling: false
+    compilation_config:
+      cudagraph_mode: FULL_DECODE_ONLY
+    max_cudagraph_capture_size: 512
+    trust_remote_code: true
+    enable_dbo: false
+    enable_prefix_caching: false  # Controlled uncached baseline.
+  # AFD only. Each role needs its own DP RPC port.
+  attention_options:
+    max_num_seqs: 512
+    max_num_batched_tokens: 4096
+    data_parallel_rpc_port: 29550
+  ffn_options:
+    max_num_seqs: 512
+    max_num_batched_tokens: 4096
+    data_parallel_rpc_port: 29560
+
+client:
+  output_dir: results
+  # Defaults to server.model_path, so compute nodes can use the local tokenizer.
+  tokenizer_revision: null
+  ready_timeout_s: 600
+  request_timeout_s: 300
+  require_server_manifest: true
