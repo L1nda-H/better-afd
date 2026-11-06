@@ -44,7 +44,7 @@ Launch from the repo root on a login node:
 
 ```bash
 nohup srun --jobid=<JOBID> --overlap --ntasks=1 --gpus-per-task=4 --gpu-bind=none --cpu-bind=none \
-  bash colocation/scripts/campaign.sh screen > screen.out 2>&1 &
+  bash "alice - collocated/scripts/campaign.sh" screen > screen.out 2>&1 &
 ```
 
 See [SCRIPTS.md](SCRIPTS.md) for the stages and for running a single config.

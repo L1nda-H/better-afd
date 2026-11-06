@@ -1,6 +1,6 @@
 #!/bin/bash
 # Run a campaign stage on the compute node, one server at a time.
-#   bash colocation/scripts/campaign.sh screen
+#   bash "alice - collocated/scripts/campaign.sh" screen
 # Stages are lines of "config|knob env|sweeps"; see SCRIPTS.md for what each stage is for.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

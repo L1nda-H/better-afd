@@ -158,7 +158,7 @@ budget. It does not replay an entire agent session or execute tools.
 ([Dataset](https://huggingface.co/datasets/anon8231489123/ShareGPT_Vicuna_unfiltered),
 [vLLM loader](https://github.com/vllm-project/vllm/blob/v0.30.0/vllm/benchmarks/datasets/datasets.py))
 
-The benchmark command appears in [colocation/EXPERIMENTS.md](colocation/EXPERIMENTS.md), after server launch.
+The benchmark command appears in [alice - collocated/EXPERIMENTS.md](alice%20-%20collocated/EXPERIMENTS.md), after server launch.
 
 > Other compatible ShareGPT variants in the same pinned dataset repository:
 >

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Colocated vLLM server (DeepSeek-V2-Lite, BF16) on one 4xA100-80GB Perlmutter node.
 # Run on the compute node (foreground). run_config.sh calls this for you.
-#   CONFIG=c3_dp4ep bash colocation/scripts/serve.sh
+#   CONFIG=c3_dp4ep bash "alice - collocated/scripts/serve.sh"
 # Overridable: CONFIG, MAX_NUM_SEQS, MAX_BATCHED_TOKENS, PREFIX_CACHING (0), PORT, BIND_HOST,
 #              MAX_MODEL_LEN, GPU_MEM_UTIL, SERVED_NAME, API_SERVERS, EXTRA_ARGS
 set -euo pipefail

@@ -1,6 +1,6 @@
 #!/bin/bash
 # One sweep against a running server; run_config.sh calls this for you.
-#   WORKLOAD=sharegpt MODE=conc LEVELS="1 2 4 8" SEED=42 OUT=/path bash colocation/scripts/sweep.sh
+#   WORKLOAD=sharegpt MODE=conc LEVELS="1 2 4 8" SEED=42 OUT=/path bash "alice - collocated/scripts/sweep.sh"
 # WORKLOAD: sharegpt | w2 (1024/128) | w3 (128/1024) | w4 (2048/512)
 # MODE:     conc (closed loop, --request-rate inf + --max-concurrency) | rate (Poisson arrivals)
 # Prompt count per point scales with load:
@@ -70,5 +70,5 @@ PY
   fi
 done
 
-python "$REPO/colocation/scripts/summarize.py" "$OUT" > "$OUT/summary.csv"
+python "$REPO/alice - collocated/scripts/summarize.py" "$OUT" > "$OUT/summary.csv"
 echo "done=$(date -Is) results=$OUT"

@@ -1,6 +1,6 @@
 # Colocation scripts
 
-All scripts are in `colocation/scripts/`. Launch them on the compute node through `srun`, as shown in
+All scripts are in `alice - collocated/scripts/`. Launch them on the compute node through `srun`, as shown in
 [SETUP.md](SETUP.md), except `frontier.py`, which runs anywhere.
 
 | Script | Purpose |
@@ -36,7 +36,7 @@ All scripts are in `colocation/scripts/`. Launch them on the compute node throug
 
 ```bash
 CONFIG=c3_dp4ep SWEEPS="sharegpt:conc:42 sharegpt:rate:42" \
-  bash colocation/scripts/run_config.sh
+  bash "alice - collocated/scripts/run_config.sh"
 ```
 
 `SWEEPS` is a space-separated list of `workload:mode:seed`.
@@ -83,7 +83,7 @@ Summaries and figures:
 
 ```bash
 source env.sh analysis
-python colocation/scripts/frontier.py "$AFD_WORK/results/colocation/<stage>" colocation/results/<stage>
+python "alice - collocated/scripts/frontier.py" "$AFD_WORK/results/colocation/<stage>" "alice - collocated/results/<stage>"
 ```
 
 Key `summary.csv` columns: `steady_frac` is the share of the run spent at 90% or more of the

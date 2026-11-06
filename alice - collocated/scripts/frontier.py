@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Merge sweep summaries, average seeds, compute the Pareto envelope, and draw the figures.
 
-  python colocation/scripts/frontier.py <raw_results_root> <output_dir>
+  python "alice - collocated/scripts/frontier.py" <raw_results_root> <output_dir>
 
 Run in the analysis env. Reads <root>/<variant>-<workload>-<mode>-s<seed>-<job>/summary.csv.
 Writes points.csv (mean/std/CV per point), envelope.csv, max_throughput.csv, slo_table.csv, figures/.

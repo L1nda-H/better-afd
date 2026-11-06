@@ -1,6 +1,6 @@
 #!/bin/bash
 # Start one server config, run one or more sweeps against it, stop it. Run on the compute node.
-#   CONFIG=c3_dp4ep SWEEPS="sharegpt:conc:42 sharegpt:conc:43" bash colocation/scripts/run_config.sh
+#   CONFIG=c3_dp4ep SWEEPS="sharegpt:conc:42 sharegpt:conc:43" bash "alice - collocated/scripts/run_config.sh"
 # SWEEPS: space-separated workload:mode:seed. LEVELS/PROMPT_FLOOR/knob variables pass through.
 # RESULTS_ROOT defaults to $AFD_WORK/results/colocation. Server failure does not abort a campaign:
 # the exit code is reported and the next config can still run.
