@@ -1,7 +1,7 @@
 # Colocated Baseline Plan
 
 Owner: Alice Um (colocated baselining, results, and analysis)
-Last updated: 2026-11-02
+Last updated: 2026-11-06
 
 The colocated baseline is the frontier AFD has to beat. If it is weak (one config, unsaturated,
 cache-inflated), any AFD win is meaningless. So the goal is not "run stock vLLM once"; it is
@@ -99,7 +99,8 @@ Stock vLLM has several 4-GPU layouts. The baseline frontier is the **upper envel
 | C2 | TP4 + EP | `-tp 4 --enable-expert-parallel` |
 | C3 | DP4 + EP (attention DP, MoE EP) | `-dp 4 --enable-expert-parallel` |
 | C4 | TP2 × DP2 | `-tp 2 -dp 2` (± `--enable-expert-parallel`) |
-| C5 | 4 × TP1 replicas | 4 servers on ports 8000–8003 behind a simple router, or `-dp 4` without EP |
+| C5 | DP4 without EP | `-dp 4`. Not independent replicas: vLLM shards the experts across DP ranks (9.21 GiB per GPU) and coordinates the engines |
+| C6 | 4 × TP1 replicas | 4 servers on ports 8000–8003 behind a simple router. No collectives. **Not run yet**, and the YAML harness cannot express it |
 
 C3 matters most. It is the colocated layout closest to what AFD is doing (per-GPU attention,
 distributed experts), so it is the fairest competitor. For each config, run the Phase 1 concurrency sweep
@@ -202,12 +203,38 @@ sessions, so sweeps don't die when a terminal disconnects. Each sweep should sta
 
 ---
 
-## 8. Checklist
+## 8. Status and decisions (2026-11-06)
 
-- [ ] Phase 0 harness changes merged
+Screen, tune, and `final-a` ran on job 60767447. `final-b`, `final-c`, and Phases 3–4 have not run.
+
+| Decision | Evidence | Limits |
+| --- | --- | --- |
+| Keep DP-style and TP4 layouts | DP reaches about 1.8x TP4 at saturation; TP4 wins at low concurrency (285 vs 178 tok/s at concurrency 1) | Direction is far above noise |
+| Drop TP4+EP and TP2xDP2 | Behind at every measured level | One seed, default knobs |
+| Prefer DP4+EP over DP4 | Closest layout to AFD | **Not a data result.** They tie: 22,993 vs 23,604 tok/s at matched concurrency 2048, within noise |
+| `max_num_seqs` 512 per engine is enough for DP | Estimated steady state is about 26.6–27.2k tok/s at both 2048 and 4096 concurrency | Estimate from per-request data, good to a few percent |
+
+Known limits of the screen and tune data:
+
+- Single seed. Accidental repeats differ by 0.04–3.7%, so gaps of a few percent cannot be ranked.
+- Tune points used about 2.4x prompts per concurrency, not 10x, so top points are understated
+  (TP4 at concurrency 1024: 13,310 tok/s with 5,000 prompts, 14,203 with 10,240).
+- Knobs were tuned only for peak throughput, at concurrency 512 and above.
+- The frontier x-axis ignores queueing, so read it with TTFT or goodput.
+- A single-process client may cap the 27k plateau. This is untested.
+
+The AFD comparison now runs through `benchmarks/configs/baseline.yaml` on the `alice` branch, with
+128 running requests and 2048 batched tokens in total on both systems. It is an eager control, not a
+tuned comparison.
+
+---
+
+## 9. Checklist
+
+- [x] Phase 0 harness changes merged
 - [ ] Pilot results moved to `_pilot/` and labeled contaminated
-- [ ] C1 TP4 valid sweep × 3 seeds
-- [ ] C2–C5 sweeps, knob tuning done
+- [ ] C1 TP4 valid sweep × 3 seeds (seed 42 done, in `results/final/`)
+- [ ] C2–C5 sweeps, knob tuning done (C2–C5 screened, tuning partial, C6 not run)
 - [ ] Envelope identified, re-run × 3 seeds
 - [ ] W2–W4 on envelope configs
 - [ ] nsys + CCL-Bench breakdown

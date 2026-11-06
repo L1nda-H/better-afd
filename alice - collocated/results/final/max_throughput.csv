@@ -1,0 +1,2 @@
+workload,variant,level,seeds,output_throughput,output_tok_s_per_gpu,throughput_cv_pct,tok_s_per_user,steady_frac,p50_ttft_ms,p99_ttft_ms,p50_tpot_ms,p99_tpot_ms
+sharegpt,c1_tp4-q1024b16384,1024,1,14203.27,3550.82,,16.84,0.87,2433.61,4139.22,56.84,163.01
