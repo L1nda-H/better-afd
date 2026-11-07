@@ -31,7 +31,7 @@ num_requests: 600
 # Warm-up requests run one at a time before every case, so keep this small.
 warmup_requests: 5
 # Offered requests per second. The range is sized to pass saturation for the
-# eager settings below. Run repeats: 1 first; raising it later adds only the new
+# 128-slot limits below. Run repeats: 1 first; raising it later adds only the new
 # repeats. Repeats replay identical requests, so they measure run-to-run noise.
 request_rates: [1, 2, 4, 8, 16, 32]
 repeats: 1
@@ -68,16 +68,23 @@ server:
   # max_num_seqs and max_num_batched_tokens are per engine, so these colocated
   # values (4 engines) match the AFD values below (2 Attention engines):
   # 128 running requests and 2048 batched tokens in total on both systems.
+  # max_cudagraph_capture_size equals max_num_seqs on every engine, so each
+  # engine captures decode graphs up to its full running batch.
   options:
     max_num_seqs: 32
     max_num_batched_tokens: 512
+    max_cudagraph_capture_size: 32
     max_model_len: 4096
     gpu_memory_utilization: 0.85
     enable_expert_parallel: true
     # The next two match the AFD run validated on A100 (ec769-afd-baseline).
     api_server_count: 1
     async_scheduling: false
-    enforce_eager: true
+    # CUDA graphs on both systems. FULL_DECODE_ONLY is the only graph mode the
+    # AFD plugin accepts on GPU, so colocated uses it too for a matched pair.
+    enforce_eager: false
+    compilation_config:
+      cudagraph_mode: FULL_DECODE_ONLY
     trust_remote_code: true
     enable_dbo: false
     enable_prefix_caching: false  # Controlled uncached baseline.
@@ -85,10 +92,12 @@ server:
   attention_options:
     max_num_seqs: 64
     max_num_batched_tokens: 1024
+    max_cudagraph_capture_size: 64
     data_parallel_rpc_port: 29550
   ffn_options:
     max_num_seqs: 64
     max_num_batched_tokens: 1024
+    max_cudagraph_capture_size: 64
     data_parallel_rpc_port: 29560
 
 client:
