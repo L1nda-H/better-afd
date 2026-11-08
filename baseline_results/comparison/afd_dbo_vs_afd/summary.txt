@@ -1,0 +1,57 @@
+workload                       rate | afd_db tok/s   TTFT50  TPOT50  TPOT99   goodI   goodR |  afd tok/s   TTFT50  TPOT50  TPOT99   goodI   goodR | afd_dbo/afd
+chat_in256_out256                 4 |        983       92    16.0    19.6     982     983 |        983       92    16.0    19.6     982     983 | 1.000
+chat_in256_out256                 8 |       1952      104    22.3    34.1    1952    1952 |       1951      102    22.1    27.1    1951    1951 | 1.001
+chat_in256_out256                16 |       3803      151    44.7    50.2    3733    3803 |       3829      144    38.6    45.6    3829    3829 | 0.993
+chat_in256_out256                32 |       7060      288    93.9   101.2     657    6590 |       7280      177    57.9    62.9    1201    7280 | 0.970
+chat_in256_out256                48 |       9294      385    94.3   100.0       0    4661 |      10221      189    63.7    65.0    1865   10221 | 0.909
+chat_in256_out256                64 |      11125      388    80.9    82.8       0    5696 |      12210      306    66.9    70.1       0   12210 | 0.911
+chat_in256_out256                96 |      13623      392    67.7    68.3       0    6975 |      13022      493    64.5    67.9       0    6667 | 1.046
+chat_in256_out256               128 |      15387      413    60.6    61.5       0    7878 |      13917     1488    64.7    67.3       0    7126 | 1.106
+decode_heavy_in128_out512         4 |       1999       96    18.3    20.6    1999    1999 |       1999       98    18.2    20.9    1999    1999 | 1.000
+decode_heavy_in128_out512         8 |       3899      124    35.2    37.6    3899    3899 |       3926      113    27.5    29.4    3926    3926 | 0.993
+decode_heavy_in128_out512        16 |       7344      156    49.6    50.7    5695    7344 |       7491      151    43.9    45.6    7491    7491 | 0.980
+decode_heavy_in128_out512        32 |      10994      364    74.2    90.1       0    5772 |      12878      193    60.9    63.7    2601   12878 | 0.854
+decode_heavy_in128_out512        48 |      13310      367    65.5    74.7       0    6815 |      14844      248    57.8    58.2       0    7600 | 0.897
+decode_heavy_in128_out512        64 |      15228      376    59.7    64.7       0    7797 |      15773      318    55.9    56.8       0    8076 | 0.965
+decode_heavy_in128_out512        96 |      17497      374    52.7    54.6       0    8959 |      17405      215    52.7    53.1       0    8911 | 1.005
+decode_heavy_in128_out512       128 |      18601      378    49.0    49.3    9524    9524 |      17865      252    51.5    52.0       0    9147 | 1.041
+prefill_heavy_in2048_out128       4 |        517      113    17.0    27.0     514     517 |        517      114    17.0    29.5     514     517 | 1.000
+prefill_heavy_in2048_out128       8 |       1028      178    32.4    71.1     931    1028 |       1029      177    31.9    63.7     944    1029 | 1.000
+prefill_heavy_in2048_out128      16 |       2019      412   108.5   129.5      68     458 |       2015      518   128.7   152.5      32     191 | 1.002
+prefill_heavy_in2048_out128      32 |       2895    11559   160.6   160.9       0       1 |       2379    20518   198.1   198.5       0       1 | 1.217
+prefill_heavy_in2048_out128      48 |       2898    21825   160.5   160.9       0       1 |       2379    30939   198.0   198.3       0       1 | 1.218
+prefill_heavy_in2048_out128      64 |       2896    26956   160.5   161.0       0       1 |       2380    35989   198.0   198.4       0       1 | 1.217
+prefill_heavy_in2048_out128      96 |       2902    31983   160.4   160.9       0       1 |       2383    41098   198.0   198.2       0       1 | 1.218
+prefill_heavy_in2048_out128     128 |       2894    34654   160.4   160.8       0       1 |       2375    44044   198.1   198.2       0       0 | 1.219
+
+{'workload': 'chat_in256_out256', 'system': 'afd_dbo', 'max_tok_s': 15386.9, 'max_steady_tok_s': 15786.8, 'max_goodput_interactive': 3732.5, 'at_rate_interactive': 16.0, 'max_goodput_relaxed': 7878.1, 'at_rate_relaxed': 128.0}
+{'workload': 'chat_in256_out256', 'system': 'afd', 'max_tok_s': 13917.4, 'max_steady_tok_s': 13729.7, 'max_goodput_interactive': 3829.3, 'at_rate_interactive': 16.0, 'max_goodput_relaxed': 12210.0, 'at_rate_relaxed': 64.0}
+{'workload': 'decode_heavy_in128_out512', 'system': 'afd_dbo', 'max_tok_s': 18600.8, 'max_steady_tok_s': 16794.6, 'max_goodput_interactive': 9523.6, 'at_rate_interactive': 128.0, 'max_goodput_relaxed': 9523.6, 'at_rate_relaxed': 128.0}
+{'workload': 'decode_heavy_in128_out512', 'system': 'afd', 'max_tok_s': 17865.1, 'max_steady_tok_s': 16420.8, 'max_goodput_interactive': 7490.6, 'at_rate_interactive': 16.0, 'max_goodput_relaxed': 12878.0, 'at_rate_relaxed': 32.0}
+{'workload': 'prefill_heavy_in2048_out128', 'system': 'afd_dbo', 'max_tok_s': 2902.2, 'max_steady_tok_s': 2740.7, 'max_goodput_interactive': 931.2, 'at_rate_interactive': 8.0, 'max_goodput_relaxed': 1028.3, 'at_rate_relaxed': 8.0}
+{'workload': 'prefill_heavy_in2048_out128', 'system': 'afd', 'max_tok_s': 2383.2, 'max_steady_tok_s': 2167.2, 'max_goodput_interactive': 944.2, 'at_rate_interactive': 8.0, 'max_goodput_relaxed': 1028.6, 'at_rate_relaxed': 8.0}
+
+{'workload': 'chat_in256_out256', 'rate': 4.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1836, 'exact_frac': 0.918, 'mean_common_prefix': 0.924}
+{'workload': 'chat_in256_out256', 'rate': 8.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1742, 'exact_frac': 0.871, 'mean_common_prefix': 0.877}
+{'workload': 'chat_in256_out256', 'rate': 16.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1636, 'exact_frac': 0.818, 'mean_common_prefix': 0.826}
+{'workload': 'chat_in256_out256', 'rate': 32.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1588, 'exact_frac': 0.794, 'mean_common_prefix': 0.801}
+{'workload': 'chat_in256_out256', 'rate': 48.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1561, 'exact_frac': 0.78, 'mean_common_prefix': 0.788}
+{'workload': 'chat_in256_out256', 'rate': 64.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1573, 'exact_frac': 0.786, 'mean_common_prefix': 0.795}
+{'workload': 'chat_in256_out256', 'rate': 96.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1541, 'exact_frac': 0.77, 'mean_common_prefix': 0.779}
+{'workload': 'chat_in256_out256', 'rate': 128.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1563, 'exact_frac': 0.781, 'mean_common_prefix': 0.79}
+{'workload': 'decode_heavy_in128_out512', 'rate': 4.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1765, 'exact_frac': 0.882, 'mean_common_prefix': 0.891}
+{'workload': 'decode_heavy_in128_out512', 'rate': 8.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1491, 'exact_frac': 0.746, 'mean_common_prefix': 0.754}
+{'workload': 'decode_heavy_in128_out512', 'rate': 16.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1489, 'exact_frac': 0.745, 'mean_common_prefix': 0.752}
+{'workload': 'decode_heavy_in128_out512', 'rate': 32.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1490, 'exact_frac': 0.745, 'mean_common_prefix': 0.752}
+{'workload': 'decode_heavy_in128_out512', 'rate': 48.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1476, 'exact_frac': 0.738, 'mean_common_prefix': 0.747}
+{'workload': 'decode_heavy_in128_out512', 'rate': 64.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1497, 'exact_frac': 0.749, 'mean_common_prefix': 0.754}
+{'workload': 'decode_heavy_in128_out512', 'rate': 96.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1483, 'exact_frac': 0.742, 'mean_common_prefix': 0.75}
+{'workload': 'decode_heavy_in128_out512', 'rate': 128.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1485, 'exact_frac': 0.743, 'mean_common_prefix': 0.751}
+{'workload': 'prefill_heavy_in2048_out128', 'rate': 4.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1815, 'exact_frac': 0.907, 'mean_common_prefix': 0.917}
+{'workload': 'prefill_heavy_in2048_out128', 'rate': 8.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1689, 'exact_frac': 0.845, 'mean_common_prefix': 0.854}
+{'workload': 'prefill_heavy_in2048_out128', 'rate': 16.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1600, 'exact_frac': 0.8, 'mean_common_prefix': 0.81}
+{'workload': 'prefill_heavy_in2048_out128', 'rate': 32.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1588, 'exact_frac': 0.794, 'mean_common_prefix': 0.805}
+{'workload': 'prefill_heavy_in2048_out128', 'rate': 48.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1601, 'exact_frac': 0.8, 'mean_common_prefix': 0.811}
+{'workload': 'prefill_heavy_in2048_out128', 'rate': 64.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1584, 'exact_frac': 0.792, 'mean_common_prefix': 0.804}
+{'workload': 'prefill_heavy_in2048_out128', 'rate': 96.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1590, 'exact_frac': 0.795, 'mean_common_prefix': 0.806}
+{'workload': 'prefill_heavy_in2048_out128', 'rate': 128.0, 'n': 2000, 'identical_requests': True, 'compared': 2000, 'exact_match': 1590, 'exact_frac': 0.795, 'mean_common_prefix': 0.808}
