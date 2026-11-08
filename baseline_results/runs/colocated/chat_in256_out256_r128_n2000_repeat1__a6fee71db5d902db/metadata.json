@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "created_utc": "2026-11-08T14:29:20.488039+00:00",
+  "hostname": "nid008477",
+  "python": "3.12.16 (main, Oct 26 2026, 11:37:43) [GCC 15.3.0]",
+  "packages": {
+    "aiohttp": "3.14.5",
+    "PyYAML": "6.0.3",
+    "transformers": "5.22.2",
+    "vllm": "0.30.0+cu129",
+    "torch": "2.13.0+cu129"
+  },
+  "git_commit": {
+    "returncode": 0,
+    "stdout": "ebed178e0f7f68c301370c8e872b8af422115748",
+    "stderr": ""
+  },
+  "git_status": {
+    "returncode": 0,
+    "stdout": "?? colocation/",
+    "stderr": ""
+  },
+  "hardware": {
+    "returncode": 0,
+    "stdout": "index, name, memory.total [MiB], driver_version\n0, NVIDIA A100-SXM4-80GB, 81920 MiB, 580.178.04\n1, NVIDIA A100-SXM4-80GB, 81920 MiB, 580.178.04\n2, NVIDIA A100-SXM4-80GB, 81920 MiB, 580.178.04\n3, NVIDIA A100-SXM4-80GB, 81920 MiB, 580.178.04",
+    "stderr": ""
+  },
+  "server_management": "scripts/server.sh",
+  "server_fingerprint": "35d87c8567c8b285ba11849a2339ee1e52caae7c7fadd79e2739f1694b6e1295",
+  "server": {
+    "pid": 1982625,
+    "status": "running",
+    "config_path": "/global/u1/d/dcl252/cs5470/better-afd/benchmarks/configs/baseline.yaml",
+    "fingerprint": "35d87c8567c8b285ba11849a2339ee1e52caae7c7fadd79e2739f1694b6e1295",
+    "log_dir": "/global/cfs/cdirs/m4999/team11/runs/baseline/colocated_dp4_tp1_dbo-off_prefix-off_seqs-256_batch-2048__d6139847dc62094f/server",
+    "slurm_job_id": "61001635",
+    "commands": [
+      {
+        "role": "colocated",
+        "devices": [
+          "0",
+          "1",
+          "2",
+          "3"
+        ],
+        "argv": [
+          "vllm",
+          "serve",
+          "/pscratch/sd/d/dcl252/better-afd-work/models/DeepSeek-V2-Lite",
+          "--served-model-name",
+          "deepseek-ai/DeepSeek-V2-Lite",
+          "--dtype",
+          "bfloat16",
+          "--seed",
+          "42",
+          "--host",
+          "127.0.0.1",
+          "--data-parallel-size",
+          "4",
+          "--tensor-parallel-size",
+          "1",
+          "--port",
+          "8000",
+          "--max-model-len",
+          "4096",
+          "--gpu-memory-utilization",
+          "0.85",
+          "--enable-expert-parallel",
+          "--api-server-count",
+          "4",
+          "--async-scheduling",
+          "--no-enforce-eager",
+          "--compilation-config",
+          "{\"cudagraph_mode\": \"FULL_DECODE_ONLY\"}",
+          "--trust-remote-code",
+          "--no-enable-dbo",
+          "--no-enable-prefix-caching",
+          "--max-num-seqs",
+          "256",
+          "--max-num-batched-tokens",
+          "2048",
+          "--max-cudagraph-capture-size",
+          "256"
+        ]
+      }
+    ],
+    "processes": [
+      {
+        "role": "colocated",
+        "pid": 1982628
+      }
+    ]
+  },
+  "tokenizer_commit": null,
+  "config_sha256": "0d3154af232bd4b2bb48848b61fbe9e725dd847fa781358eb884809c2936b6c7",
+  "runner_sha256": "87901c235ec705ca0111ed2bacff2e5e4c06cb3677459ae08f03d388f3a3c78c",
+  "argv": [
+    "benchmarks/run_benchmark.py",
+    "--config",
+    "benchmarks/configs/baseline.yaml",
+    "--system",
+    "colocated",
+    "--server-pid",
+    "1982625"
+  ],
+  "pilot": false,
+  "server_artifacts": "/global/cfs/cdirs/m4999/team11/runs/baseline/colocated_dp4_tp1_dbo-off_prefix-off_seqs-256_batch-2048__d6139847dc62094f/server",
+  "run_id": "chat_in256_out256_r128_n2000_repeat1__a6fee71db5d902db",
+  "status": "complete",
+  "completed_utc": "2026-11-08T14:51:33.494927+00:00"
+}
