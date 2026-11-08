@@ -1,9 +1,11 @@
 # Matched baseline: colocated vs AFD (DBO off) vs AFD (DBO on).
 #
 # Everything outside `systems:` is shared, so all three systems get identical
-# requests, arrival times and totals. Run all three and the comparison with:
-#   sbatch scripts/run_baseline.sh            # or: bash scripts/run_baseline.sh inside salloc
-# or one system by hand (two terminals, same node):
+# requests, arrival times and totals. See README.md for the full workflow:
+#   sbatch -t 03:00:00 scripts/run_baseline.sh afd      # run a system (GPU job)
+#   bash scripts/collect_results.sh afd                 # record it for git
+#   bash scripts/compare_baseline.sh                    # compare all three
+# or run one system by hand (two terminals, same node):
 #   bash scripts/server.sh benchmarks/configs/baseline.yaml --system afd_dbo
 #   bash scripts/client.sh benchmarks/configs/baseline.yaml --system afd_dbo
 # Preview launch commands without GPUs:
@@ -121,7 +123,10 @@ systems:
       ffn_options: *afd_ffn
 
 client:
-  output_dir: results
+  # Team 11's shared project folder: every teammate's runs land here, so one
+  # person can compare systems that different people ran. Readable and
+  # writable by everyone in project m4999; not purged like $PSCRATCH.
+  output_dir: /global/cfs/cdirs/m4999/team11/runs/baseline
   # Defaults to server.model_path, so compute nodes can use the local tokenizer.
   tokenizer_revision: null
   ready_timeout_s: 600

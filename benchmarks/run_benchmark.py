@@ -24,10 +24,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def case_name(config, workload, rate, repeat, pilot=False):
+    # The default tokenizer is this user's local checkpoint copy; name it by
+    # the model instead so every teammate gets the same case folder.
+    tokenizer = config["client"]["tokenizer"]
+    if tokenizer == config["server"]["model_path"]:
+        tokenizer = config["model"]
     settings = {"schema_version": 1, "workload": workload, "request_rate": float(rate),
             "repeat": repeat, "num_requests": config["num_requests"],
             "warmup_requests": config["warmup_requests"], "seed": config["seed"],
-            "tokenizer": config["client"]["tokenizer"],
+            "tokenizer": tokenizer,
             "tokenizer_revision": config["client"]["tokenizer_revision"],
             "request_timeout_s": config["client"]["request_timeout_s"], "pilot": pilot}
     name = (f"{workload['name']}_in{workload['input_len']}_out{workload['output_len']}"

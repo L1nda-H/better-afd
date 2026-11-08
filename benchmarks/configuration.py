@@ -21,8 +21,11 @@ def experiment_name(config):
     """Shared output group for server artifacts and client measurements."""
     system = {key: value for key, value in config["system"].items()
               if key not in ("connector_host", "connector_port")}
+    # model_path is where this user's checkpoint copy lives (their $PSCRATCH),
+    # not a benchmark setting; leaving it out gives every teammate the same
+    # folder name for the same system, so shared results line up.
     server = {key: value for key, value in config["server"].items()
-              if key not in ("host", "port", "ffn_port")}
+              if key not in ("host", "port", "ffn_port", "model_path")}
     settings = {"schema_version": 1, "model": config["model"], "precision": config["precision"],
                 "seed": config["seed"], "total_gpus": config["total_gpus"],
                 "system": system, "server": server}
