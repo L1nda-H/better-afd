@@ -61,6 +61,26 @@ def build_commands(config, devices):
     return commands
 
 
+def wait_for_port(host, port, timeout=120):
+    """Fail only if something is still listening on the port after `timeout` s.
+
+    SO_REUSEADDR matches how vLLM binds, so sockets left in TIME_WAIT by a
+    server that just stopped don't count as busy; a live listener still does.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        with socket.socket() as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind((host, port))
+                return
+            except OSError as error:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f"Port {host}:{port} is still in use after {timeout} s "
+                                       "(another server running?)") from error
+        time.sleep(2)
+
+
 def stop_processes(processes):
     for process in processes:
         try:
@@ -100,8 +120,7 @@ def serve(config, config_path, system_name=None):
             ports += [(server["host"], server["ffn_port"]),
                       (system["connector_host"], system["connector_port"])]
         for host, port in ports:
-            with socket.socket() as probe:
-                probe.bind((host, port))
+            wait_for_port(host, port)
         log_dir = state_path.parent
         (log_dir / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
         (log_dir / "commands.json").write_text(json.dumps(commands, indent=2) + "\n")

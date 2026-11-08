@@ -14,6 +14,8 @@
 #   sbatch scripts/run_baseline.sh                 # all three systems (about 4 h)
 #   sbatch scripts/run_baseline.sh afd_dbo         # only some systems
 #   bash scripts/run_baseline.sh                   # same, inside an salloc shell
+#   sbatch -q debug -t 00:30:00 scripts/run_baseline.sh --pilot
+#                                                  # 5 requests per system, setup check
 #   bash scripts/run_baseline.sh --compare-only    # just redo the comparison
 #
 # Submit from the repo root (Slurm writes the log under results/). Completed
@@ -25,10 +27,12 @@ CONFIG=benchmarks/configs/baseline.yaml
 ALL_SYSTEMS=(colocated afd afd_dbo)
 
 compare_only=false
+pilot=()
 systems=()
 for arg in "$@"; do
   case "$arg" in
     --compare-only) compare_only=true ;;
+    --pilot) pilot=(--pilot) ;;
     colocated|afd|afd_dbo) systems+=("$arg") ;;
     *) echo "Unknown argument: $arg (systems: ${ALL_SYSTEMS[*]})" >&2; exit 2 ;;
   esac
@@ -37,6 +41,13 @@ done
 
 # Must run before `set -u` sees conda's unset variables.
 set +u; source env.sh serve; set -u
+if ! $compare_only; then
+  # DBO's CUDA-graph capture JIT-compiles DeepGEMM kernels, which needs
+  # CUDA_HOME. 12.9 matches the vLLM wheel (cu129). Without it, afd_dbo fails
+  # at startup with "not home_path.empty()".
+  set +u; module load cudatoolkit/12.9; set -u
+  [[ -n "${CUDA_HOME:-}" && -d "$CUDA_HOME" ]] || { echo "cudatoolkit/12.9 did not set CUDA_HOME" >&2; exit 1; }
+fi
 
 experiment_dir() {
   python3 - "$CONFIG" "$1" <<'EOF'
@@ -48,19 +59,41 @@ EOF
 }
 
 run_system() {
-  local system=$1 server_pid status
+  local system=$1 server_pid client_pid status
   echo "===== $system: starting server ($(date))"
   python3 benchmarks/serve.py --config "$CONFIG" --system "$system" &
   server_pid=$!
   # The client waits up to client.ready_timeout_s for the server to load.
+  python3 benchmarks/run_benchmark.py --config "$CONFIG" --system "$system" ${pilot[@]+"${pilot[@]}"} &
+  client_pid=$!
+  # Stop the client at once if the server dies (e.g. a startup crash) instead
+  # of letting it wait out the ready timeout.
+  while kill -0 "$client_pid" 2>/dev/null; do
+    if ! kill -0 "$server_pid" 2>/dev/null; then
+      echo "===== $system: server exited early; see its logs under results/*/server/" >&2
+      kill -TERM "$client_pid" 2>/dev/null || true
+      break
+    fi
+    sleep 5
+  done
   set +e
-  python3 benchmarks/run_benchmark.py --config "$CONFIG" --system "$system"
+  wait "$client_pid"
   status=$?
   set -e
   echo "===== $system: client exit $status ($(date))"
   kill -TERM "$server_pid" 2>/dev/null || true
   wait "$server_pid" 2>/dev/null || true
-  sleep 10   # Let ports and GPU memory free before the next system.
+  # Let every vLLM process (API servers, engines, workers) exit and free its
+  # GPU memory and ports before the next system starts.
+  for _ in $(seq 60); do
+    pgrep -u "$USER" -f 'vllm serve|VLLM::' >/dev/null || break
+    sleep 2
+  done
+  if pgrep -u "$USER" -f 'vllm serve|VLLM::' >/dev/null; then
+    echo "===== $system: killing leftover vLLM processes" >&2
+    pkill -KILL -u "$USER" -f 'vllm serve|VLLM::' || true
+    sleep 5
+  fi
   return "$status"
 }
 
@@ -71,25 +104,31 @@ if ! $compare_only; then
     run_system "$system" || failed+=("$system")
   done
   [[ ${#failed[@]} -eq 0 ]] || echo "WARNING: some cases failed for: ${failed[*]} (see logs above)" >&2
+  if [[ ${#pilot[@]} -gt 0 ]]; then
+    [[ ${#failed[@]} -eq 0 ]] && echo "Pilot passed for: ${systems[*]}" || { echo "Pilot FAILED for: ${failed[*]}" >&2; exit 1; }
+    exit 0
+  fi
 fi
 
 colocated=$(experiment_dir colocated)
 afd=$(experiment_dir afd)
 afd_dbo=$(experiment_dir afd_dbo)
 out=results/comparison
+num_requests=$(python3 -c "import yaml; print(yaml.safe_load(open('$CONFIG'))['num_requests'])")
+# Compare only once every system has full-size results (pilot cases don't count).
 missing=()
-for dir in "$colocated" "$afd" "$afd_dbo"; do
-  [[ -f "$dir/metadata.json" ]] || missing+=("$dir")
+for system in colocated afd afd_dbo; do
+  dir=$(experiment_dir "$system")
+  compgen -G "$dir/*_n${num_requests}_*/summary.json" >/dev/null || missing+=("$system")
 done
 if [[ ${#missing[@]} -gt 0 ]]; then
-  echo "Skipping comparison; no results yet in: ${missing[*]}"
+  echo "Skipping comparison; no full results yet for: ${missing[*]}"
   exit 0
 fi
 
 set +u; source env.sh analysis; set -u
 mkdir -p "$out"
 python3 analyze.py "$colocated" "$afd" "$afd_dbo" --labels colocated afd afd_dbo -o "$out/plots"
-num_requests=$(python3 -c "import yaml; print(yaml.safe_load(open('$CONFIG'))['num_requests'])")
 compare() {  # compare <label-a> <dir-a> <label-b> <dir-b>
   local dir="$out/$1_vs_$3"
   mkdir -p "$dir"
