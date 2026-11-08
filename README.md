@@ -133,6 +133,8 @@ It then writes `baseline_results/comparison/`:
 baseline_results/comparison/
   plots/                    Pareto frontiers and latency CDFs per workload, all three systems,
                             plus runs.csv and aggregate.csv with every point
+  figures/                  all three systems side by side, one column per workload: throughput,
+                            latency, Pareto, goodput vs load, ratios to colocated, summary bars
   afd_vs_colocated/         summary.txt, points.csv, goodput_max.csv, correctness.csv
   afd_dbo_vs_colocated/
   afd_dbo_vs_afd/
