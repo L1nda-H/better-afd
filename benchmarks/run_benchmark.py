@@ -274,7 +274,7 @@ async def run_case(session, args, config, workload, rate, repeat, token_ids, sui
 
 
 async def main_async(args):
-    config = load_config(args.config)
+    config = load_config(args.config, args.system)
     args.base_url = base_url(config)
     args.served_model = config["model"]
     args.output_dir = Path(config["client"]["output_dir"])
@@ -358,6 +358,7 @@ async def main_async(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--system", help="Entry of the config's systems: section to benchmark")
     parser.add_argument("--workload", action="append", help="Select workload; may be repeated")
     parser.add_argument("--pilot", action="store_true", help="First selected workload/rate, 5 requests, 1 repeat")
     parser.add_argument("--dry-run", action="store_true", help="Validate config and print case count; no network/model load")

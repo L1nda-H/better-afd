@@ -1,20 +1,22 @@
-# Shared benchmark specification for matched AFD and colocated runs.
-# Both scripts/server.sh and scripts/client.sh read this file.
+# Matched baseline: colocated vs AFD (DBO off) vs AFD (DBO on).
 #
-# To switch systems, change system.type below and restart the server. Everything
-# else stays the same, so both systems get identical requests and arrival times.
-# Run both on the same node type. Use gpu&hbm80g: the colocated tuning data in
-# "alice - collocated" was measured there.
+# Everything outside `systems:` is shared, so all three systems get identical
+# requests, arrival times and totals. Run all three and the comparison with:
+#   sbatch scripts/run_baseline.sh            # or: bash scripts/run_baseline.sh inside salloc
+# or one system by hand (two terminals, same node):
+#   bash scripts/server.sh benchmarks/configs/baseline.yaml --system afd_dbo
+#   bash scripts/client.sh benchmarks/configs/baseline.yaml --system afd_dbo
+# Preview launch commands without GPUs:
+#   python3 benchmarks/serve.py --config benchmarks/configs/baseline.yaml --system afd --dry-run
+# Run on gpu&hbm80g nodes: the colocated tuning data was measured there.
 model: deepseek-ai/DeepSeek-V2-Lite
 precision: bf16
 seed: 42
 total_gpus: 4
 
 # Synthetic workload lengths are measured in tokens.
-# Reuse identical generated requests across serving systems.
 workloads:
-  # About the mean ShareGPT request, so results can be checked against the
-  # colocated sweeps in "alice - collocated/results".
+  # About the mean ShareGPT request.
   - name: chat
     input_len: 256
     output_len: 256
@@ -26,39 +28,23 @@ workloads:
     output_len: 512
 
 # Counts apply separately to each workload, request rate, and repeat.
-# Exclude warm-up requests from measured results.
 # 2000 requests gives at least 60 s of arrivals up to 32 req/s and 15 s at the
 # top rate, where saturated runs are dominated by draining the queue anyway.
 num_requests: 2000
-# Warm-up requests run one at a time before every case, so keep this small.
+# Warm-up requests run one at a time before every case and are not measured.
 warmup_requests: 5
-# Offered requests per second. The range runs from near-idle to past saturation
-# for the 1024-slot limits below (Nov 6 graph sweep). Run repeats: 1 first;
-# raising it later adds only the new repeats. Repeats replay identical requests,
-# so they measure run-to-run noise.
+# Offered requests per second, from near-idle to past saturation. Raising
+# repeats later runs only the new repeats; completed cases are skipped.
 request_rates: [4, 8, 16, 32, 48, 64, 96, 128]
 repeats: 1
 streaming: true
-
-system:
-  type: afd                    # afd | colocated
-  # afd: DP2/TP1 per role, the AFD layout closest to colocated DP4+EP.
-  attention_gpus: 2
-  ffn_gpus: 2
-  role_data_parallel_size: 2
-  connector: P2pNcclAFDConnector
-  connector_host: 127.0.0.1
-  connector_port: 6269
-  connector_options: {}
-  # colocated: DP4+EP. Set to 1 for TP4, which wins at low concurrency.
-  data_parallel_size: 4
 
 server:
   # env.sh sets MODEL_PATH to the downloaded checkpoint on scratch.
   model_path: ${MODEL_PATH}
   host: 127.0.0.1
-  port: 8000       # Assignment-style default: client sends requests here.
-  ffn_port: 8001   # Separate HTTP listener; the client does not target it.
+  port: 8000       # Client sends requests here (Attention role for AFD).
+  ffn_port: 8001   # AFD FFN role's HTTP listener; the client does not target it.
   env:
     VLLM_USE_V2_MODEL_RUNNER: "1"
     VLLM_USE_FLASHINFER_SAMPLER: "0"
@@ -67,44 +53,72 @@ server:
     TRITON_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/triton
     TORCHINDUCTOR_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/torchinductor
     VLLM_CACHE_ROOT: /tmp/$USER-afd-$SLURM_JOB_ID/vllm
-  # Names map directly to vLLM CLI flags; false emits --no-<flag>.
-  # max_num_seqs and max_num_batched_tokens are per engine, so these colocated
-  # values (4 engines) match the AFD values below (2 Attention engines):
-  # 1024 running requests and 8192 batched tokens in total on both systems.
-  # Smaller limits (128 slots) saturated both systems at about a fifth of their
-  # throughput and kept AFD's expert batches small.
-  # max_cudagraph_capture_size equals max_num_seqs on every engine, so each
-  # engine captures decode graphs up to its full running batch.
+  # Shared vLLM options; names map to CLI flags and false emits --no-<flag>.
+  # Capacity (max_num_seqs, max_num_batched_tokens, capture size) is set per
+  # system below: 1024 running requests and 8192 batched tokens in total on
+  # every system. Capture size equals max_num_seqs so decode graphs cover the
+  # full running batch.
   options:
-    max_num_seqs: 256
-    max_num_batched_tokens: 2048
-    max_cudagraph_capture_size: 256
     max_model_len: 4096
     gpu_memory_utilization: 0.85
     enable_expert_parallel: true
-    # Same frontend on both systems. One API server capped colocated chat at
-    # about 14k tok/s; 4 servers with async scheduling ran on both (Nov 6).
     api_server_count: 4
     async_scheduling: true
-    # CUDA graphs on both systems. FULL_DECODE_ONLY is the only graph mode the
-    # AFD plugin accepts on GPU, so colocated uses it too for a matched pair.
+    # FULL_DECODE_ONLY is the only graph mode the AFD plugin accepts on GPU;
+    # colocated uses it too for a matched pair.
     enforce_eager: false
     compilation_config:
       cudagraph_mode: FULL_DECODE_ONLY
     trust_remote_code: true
     enable_dbo: false
     enable_prefix_caching: false  # Controlled uncached baseline.
-  # AFD only. Each role needs its own DP RPC port.
-  attention_options:
-    max_num_seqs: 512
-    max_num_batched_tokens: 4096
-    max_cudagraph_capture_size: 512
-    data_parallel_rpc_port: 29550
-  ffn_options:
-    max_num_seqs: 512
-    max_num_batched_tokens: 4096
-    max_cudagraph_capture_size: 512
-    data_parallel_rpc_port: 29560
+
+# Pick one with --system. Each entry sets `system` and merges `server`
+# overrides into the shared server section above.
+systems:
+  # DP4/TP1 + expert parallel: 256 seqs / 2048 tokens x 4 engines.
+  colocated:
+    system:
+      type: colocated
+      data_parallel_size: 4
+    server:
+      options:
+        max_num_seqs: 256
+        max_num_batched_tokens: 2048
+        max_cudagraph_capture_size: 256
+
+  # 2 Attention + 2 FFN GPUs, each role DP2/TP1: 512 seqs / 4096 tokens x 2
+  # Attention engines. Each role needs its own DP RPC port.
+  afd:
+    system: &afd_system
+      type: afd
+      attention_gpus: 2
+      ffn_gpus: 2
+      role_data_parallel_size: 2
+      connector: P2pNcclAFDConnector
+      connector_host: 127.0.0.1
+      connector_port: 6269
+      connector_options: {}
+    server:
+      attention_options: &afd_attention
+        max_num_seqs: 512
+        max_num_batched_tokens: 4096
+        max_cudagraph_capture_size: 512
+        data_parallel_rpc_port: 29550
+      ffn_options: &afd_ffn
+        max_num_seqs: 512
+        max_num_batched_tokens: 4096
+        max_cudagraph_capture_size: 512
+        data_parallel_rpc_port: 29560
+
+  # Identical to afd except dual-batch overlap.
+  afd_dbo:
+    system: *afd_system
+    server:
+      options:
+        enable_dbo: true
+      attention_options: *afd_attention
+      ffn_options: *afd_ffn
 
 client:
   output_dir: results

@@ -8,7 +8,7 @@ Use the same YAML in both terminals; replace `<config>`, `<account>`, and
    counts below to the YAML's `total_gpus` (four in this example):
 
    ```bash
-   salloc -N 1 -C 'gpu&hbm40g' --gpus-per-node 4 -q interactive -t 01:00:00 -A m4999
+   salloc -N 1 -C 'gpu&hbm80g' --gpus-per-node 4 -q interactive -t 01:00:00 -A m4999
    hostname
    ```
 

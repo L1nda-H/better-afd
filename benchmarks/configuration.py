@@ -1,4 +1,5 @@
 """One configuration loader shared by the server and benchmark client."""
+import copy
 import hashlib
 import json
 import math
@@ -26,11 +27,14 @@ def experiment_name(config):
                 "seed": config["seed"], "total_gpus": config["total_gpus"],
                 "system": system, "server": server}
     afd = system["type"] == "afd"
-    name = (f"afd_a{system['attention_gpus']}_f{system['ffn_gpus']}" if afd
-            else f"colocated_tp{system['tensor_parallel_size']}")
-    dp = system.get("role_data_parallel_size" if afd else "data_parallel_size", 1)
-    if dp > 1:
-        name += f"_dp{dp}"
+    if afd:
+        name = f"afd_a{system['attention_gpus']}_f{system['ffn_gpus']}"
+        dp = system.get("role_data_parallel_size", 1)
+        if dp > 1:
+            name += f"_dp{dp}"
+    else:
+        # Name by full layout so DP4/TP1 and DP1/TP4 runs never share a folder.
+        name = f"colocated_dp{system.get('data_parallel_size', 1)}_tp{system['tensor_parallel_size']}"
     options = dict(config["server"]["options"], **(config["server"]["attention_options"] if afd else {}))
     for key, label in (("enable_dbo", "dbo"), ("enable_prefix_caching", "prefix"),
                        ("max_num_seqs", "seqs"), ("max_num_batched_tokens", "batch")):
@@ -49,10 +53,45 @@ def local_path(value):
     return path if path.is_absolute() else ROOT / path
 
 
-def load_config(path):
+def select_system(config, name):
+    """Resolve one entry of a top-level `systems:` mapping into a flat config.
+
+    Each entry holds a `system` section and optional `server` overrides; mapping
+    values (options, attention_options, ffn_options, env) merge into the shared
+    server section, other values replace it.
+    """
+    systems = config.pop("systems", None)
+    if systems is None:
+        if name is not None:
+            raise ValueError("--system given but the config has no systems: section")
+        return config
+    if not isinstance(systems, dict) or not systems:
+        raise ValueError("systems must be a nonempty mapping")
+    if name is None:
+        raise ValueError(f"Choose a system with --system: {', '.join(systems)}")
+    if name not in systems:
+        raise ValueError(f"Unknown system {name!r}; choose from {', '.join(systems)}")
+    if "system" in config:
+        raise ValueError("Put system settings under systems.<name>.system, not at the top level")
+    choice = copy.deepcopy(systems[name])
+    if not isinstance(choice, dict) or set(choice) - {"system", "server"} or "system" not in choice:
+        raise ValueError(f"systems.{name} must contain system and optional server")
+    config["system"] = choice["system"]
+    server = config.setdefault("server", {})
+    for key, value in (choice.get("server") or {}).items():
+        if isinstance(value, dict) and isinstance(server.get(key), dict):
+            server[key] = dict(server[key], **value)
+        else:
+            server[key] = value
+    config["system_name"] = name
+    return config
+
+
+def load_config(path, system=None):
     config = yaml.safe_load(Path(path).read_text())
     if not isinstance(config, dict):
         raise ValueError("Config must be a YAML mapping")
+    config = select_system(copy.deepcopy(config), system)
     for field in ("model", "precision", "system", "workloads", "request_rates", "seed"):
         if field not in config:
             raise ValueError(f"Missing config field: {field}")

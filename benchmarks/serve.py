@@ -79,7 +79,7 @@ def stop_processes(processes):
             process.wait()
 
 
-def serve(config, config_path):
+def serve(config, config_path, system_name=None):
     if not os.environ.get("SLURM_JOB_ID"):
         raise ValueError("Allocate GPUs with salloc first; server.sh does not submit Slurm jobs")
     if os.environ.get("CUDA_VISIBLE_DEVICES"):
@@ -135,7 +135,8 @@ def serve(config, config_path):
             state["processes"] = [{"role": command["role"], "pid": process.pid}
                                   for command, process in zip(commands, processes)]
             save_state()
-            print(f"Server logs: {log_dir}\nClient: bash scripts/client.sh {shlex.quote(str(config_path))}", flush=True)
+            selector = f" --system {shlex.quote(system_name)}" if system_name else ""
+            print(f"Server logs: {log_dir}\nClient: bash scripts/client.sh {shlex.quote(str(config_path))}{selector}", flush=True)
             while all(process.poll() is None for process in processes):
                 time.sleep(.5)
             raise RuntimeError(f"A serving role exited; see {log_dir}")
@@ -152,15 +153,16 @@ def serve(config, config_path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--system", help="Entry of the config's systems: section to launch")
     parser.add_argument("--dry-run", action="store_true", help="Print commands without allocating GPUs or starting servers")
     args = parser.parse_args()
     try:
-        config = load_config(args.config)
+        config = load_config(args.config, args.system)
         if args.dry_run:
             for command in build_commands(config, [str(i) for i in range(config["total_gpus"])]):
                 print(f"{command['role']}: CUDA_VISIBLE_DEVICES={','.join(command['devices'])} {shlex.join(command['argv'])}")
             return 0
-        serve(config, args.config)
+        serve(config, args.config, args.system)
     except KeyboardInterrupt:
         return 130
     except Exception as error:

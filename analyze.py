@@ -3,7 +3,7 @@
 
     python analyze.py results/<experiment> [results/<other-experiment>]
 
-See ANALYSIS.md for metrics, aggregation, and output descriptions.
+Writes runs.csv, aggregate.csv and per-workload plots (Pareto frontier, latency CDFs).
 """
 import argparse
 import csv

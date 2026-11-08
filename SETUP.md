@@ -14,8 +14,8 @@ External source checkouts, environments, weights, and large artifacts live under
 
 ## 2. Environment Setup
 
-Run this section once on a Perlmutter login node. I currently assume that experiments use one node
-with four A100 40 GB GPUs (`gpu&hbm40g`). The prebuilt packages, source checkouts,
+Run this section once on a Perlmutter login node. Experiments use one node
+with four A100 80 GB GPUs (`gpu&hbm80g`). The prebuilt packages, source checkouts,
 and downloads are stored on shared scratch.
 
 ### Step 1: Set up directories
@@ -158,7 +158,8 @@ budget. It does not replay an entire agent session or execute tools.
 ([Dataset](https://huggingface.co/datasets/anon8231489123/ShareGPT_Vicuna_unfiltered),
 [vLLM loader](https://github.com/vllm-project/vllm/blob/v0.30.0/vllm/benchmarks/datasets/datasets.py))
 
-The benchmark command appears in [alice - collocated/EXPERIMENTS.md](alice%20-%20collocated/EXPERIMENTS.md), after server launch.
+The matched baseline uses synthetic requests (see [README.md](README.md)); ShareGPT is kept for
+later workload studies. Earlier ShareGPT runs are in [archive/alice-collocated](archive/alice-collocated/EXPERIMENTS.md).
 
 > Other compatible ShareGPT variants in the same pinned dataset repository:
 >
