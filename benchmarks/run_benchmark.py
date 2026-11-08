@@ -6,6 +6,7 @@ import hashlib
 import importlib.metadata
 import json
 import math
+import os
 from pathlib import Path
 import platform
 import random
@@ -189,6 +190,30 @@ def summarize(rows, elapsed):
             "status": "complete" if len(successful) == len(rows) else "failed"}
 
 
+async def wait_server_state(config, server_pid, timeout):
+    """Wait for the server launched by this batch run to publish its manifest."""
+    if server_pid <= 0:
+        raise ValueError("Server PID must be positive")
+    deadline = time.monotonic() + timeout
+    last_error = "manifest not ready"
+    while True:
+        try:
+            os.kill(server_pid, 0)
+        except ProcessLookupError as error:
+            raise RuntimeError(f"Server PID {server_pid} exited before publishing its manifest") from error
+        try:
+            state = read_server_state(config)
+            if state and state["pid"] == server_pid:
+                return state
+            last_error = f"Manifest does not belong to server PID {server_pid}"
+        except (ValueError, FileNotFoundError) as error:
+            last_error = str(error)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(f"Server manifest timeout: {last_error}")
+        await asyncio.sleep(min(.5, remaining))
+
+
 async def wait_ready(session, base_url, model, timeout):
     deadline = time.monotonic() + timeout
     last_error = "not ready"
@@ -316,7 +341,11 @@ async def main_async(args):
     if not pending:
         print(f"All selected cases are complete: {suite}", flush=True)
         return 0
-    server_state = read_server_state(config)
+    if args.server_pid is not None:
+        print(f"Waiting for server PID {args.server_pid} to publish its manifest", flush=True)
+        server_state = await wait_server_state(config, args.server_pid, args.ready_timeout)
+    else:
+        server_state = read_server_state(config)
     from transformers import AutoTokenizer
     tokenizer = AutoTokenizer.from_pretrained(args.tokenizer or config["model"],
                                               revision=args.tokenizer_revision,
@@ -364,6 +393,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--system", help="Entry of the config's systems: section to benchmark")
+    parser.add_argument("--server-pid", type=int,
+                        help="Wait for this local server's manifest before benchmarking")
     parser.add_argument("--workload", action="append", help="Select workload; may be repeated")
     parser.add_argument("--pilot", action="store_true", help="First selected workload/rate, 5 requests, 1 repeat")
     parser.add_argument("--dry-run", action="store_true", help="Validate config and print case count; no network/model load")

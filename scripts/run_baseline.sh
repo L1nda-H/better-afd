@@ -54,8 +54,10 @@ run_system() {
   echo "===== $system: starting server ($(date))"
   python3 benchmarks/serve.py --config "$CONFIG" --system "$system" &
   server_pid=$!
-  # The client waits up to client.ready_timeout_s for the server to load.
-  python3 benchmarks/run_benchmark.py --config "$CONFIG" --system "$system" ${pilot[@]+"${pilot[@]}"} &
+  # Wait for this server's manifest before checking model readiness. An old
+  # manifest from an earlier run must not satisfy the startup wait.
+  python3 benchmarks/run_benchmark.py --config "$CONFIG" --system "$system" \
+    --server-pid "$server_pid" ${pilot[@]+"${pilot[@]}"} &
   client_pid=$!
   # Stop the client at once if the server dies (e.g. a startup crash) instead
   # of letting it wait out the ready timeout.
