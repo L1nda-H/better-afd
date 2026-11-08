@@ -185,14 +185,14 @@ def fig_pareto(points, ws, out):
 
 def fig_goodput(points, ws, out):
     fig, axes = grid(len(SLOS), len(ws))
-    for row, (name, (ttft, tpot)) in zip(axes, SLOS.items()):
+    for i, (row, (name, (ttft, tpot))) in enumerate(zip(axes, SLOS.items())):
         for ax, w in zip(row, ws):
             for s in SYSTEMS:
                 plot_line(ax, series(points, s, w, f"goodput_{name}"), "rate", f"goodput_{name}", s)
             ax.set(xlabel="Offered load (req/s)",
                    ylabel=f"Goodput, {name} (tok/s)")
             ax.set_ylim(bottom=0)
-            if row is axes[0]:
+            if i == 0:
                 ax.set_title(column_title(w))
             ax.text(0.02, 0.95, f"TTFT ≤ {ttft:g} ms, TPOT ≤ {tpot:g} ms", transform=ax.transAxes,
                     fontsize=7.5, color=MUTED, va="top")
