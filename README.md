@@ -60,13 +60,14 @@ requests are kept apart from the real results and never enter the comparison.
 ### 4. Run the three systems, one job each
 
 ```bash
-sbatch -t 02:00:00 scripts/run_baseline.sh colocated
-sbatch -t 02:00:00 scripts/run_baseline.sh afd
-sbatch -t 02:00:00 scripts/run_baseline.sh afd_dbo
+sbatch -t 03:00:00 scripts/run_baseline.sh colocated
+sbatch -t 03:00:00 scripts/run_baseline.sh afd
+sbatch -t 03:00:00 scripts/run_baseline.sh afd_dbo
 ```
 
-Each job takes one 4-GPU node for about 1–1.5 h: it starts that system's
-server, runs its 24 points, and stops the server. The jobs are independent,
+Each job takes one 4-GPU node for about 1–1.5 h (the 3 h limit leaves
+margin): it starts that system's server, runs its 24 points, and stops the
+server. The jobs are independent,
 so you can submit all three at once or one at a time, in any order. The
 results land in the same `results/` folder.
 
@@ -138,10 +139,10 @@ itself. When you start a server by hand, load it yourself: DBO compiles
 DeepGEMM kernels at startup and needs `CUDA_HOME`. Stop the server with Ctrl-C, then `exit` the
 allocation. Other useful flags:
 
-- `--dry-run` on `server.sh` prints the exact vLLM launch commands without
-  GPUs. On `client.sh` it prints the list of points.
-- `--pilot` on `client.sh` sends 5 requests as a quick check.
-- `--workload chat` on `client.sh` runs one workload only.
+- `--dry-run` on `scripts/server.sh` prints the exact vLLM launch commands without
+  GPUs. On `scripts/client.sh` it prints the list of points.
+- `--pilot` on `scripts/client.sh` sends 5 requests as a quick check.
+- `--workload chat` on `scripts/client.sh` runs one workload only.
 
 ## Repository layout
 
