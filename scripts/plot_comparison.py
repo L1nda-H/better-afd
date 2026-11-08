@@ -5,13 +5,20 @@
 
 Each figure has one column per workload, so all three systems are directly comparable:
   throughput_vs_load.png    output tok/s vs offered req/s (dotted: offered token rate)
-  latency_vs_load.png       p50 (dashed) and p99 (solid) TTFT, TPOT, end-to-end vs offered load
+  latency_vs_load.png       p99 TTFT, TPOT and end-to-end latency vs offered load
   pareto.png                p99 TTFT and p99 TPOT vs output throughput (labels: offered req/s)
-  goodput_vs_load.png       goodput under the interactive and relaxed SLOs (from compare.py)
-  relative_to_colocated.png throughput and p99 TPOT of each AFD variant divided by colocated's
-  summary_bars.png          peak throughput and best goodput per workload and system
-  plot_points.csv           every plotted value
-Hollow markers flag points with failed requests or an incomplete status.
+  slo_attainment.png        % of requests meeting the interactive and relaxed SLOs vs offered load
+  relative_to_colocated.png throughput and p99 latency of each AFD variant divided by colocated's
+  summary_bars.png          peak throughput and the highest offered load meeting each SLO
+  plot_points.csv           every plotted value, with the saturation flag
+
+Saturation: a point is saturated when the system delivers less than SATURATION of the offered
+output tokens/s while requests are still arriving (compare.py's steady_tok_s). Past that, requests
+queue, so latency and SLO attainment mostly reflect how long the run was (num_requests), not the
+system; those points are drawn faded. Throughput past saturation is still the system's capacity.
+
+SLO capacity: the highest offered load at which, together with every lower load, at least
+ATTAINMENT of requests met both SLO limits. Only the tested rates count, so it is a lower bound.
 Needs matplotlib (the analysis env): `source env.sh analysis`.
 """
 import argparse
@@ -24,6 +31,7 @@ os.environ.setdefault("MPLCONFIGDIR", "/tmp/better-afd-matplotlib")
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
 from matplotlib.ticker import FuncFormatter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -37,6 +45,10 @@ COLORS = {"colocated": "#2a78d6", "afd": "#eb6834", "afd_dbo": "#1baf7a"}
 MARKERS = {"colocated": "o", "afd": "s", "afd_dbo": "^"}
 WORKLOAD_ORDER = ("chat", "prefill_heavy", "decode_heavy")
 INK, MUTED, GRID = "#0b0b0b", "#52514e", "#e4e3df"
+SATURATION = 0.9   # Delivered / offered output tokens/s below this = saturated.
+ATTAINMENT = 0.9   # Share of requests that must meet the SLO for the capacity bars.
+FADE = 0.3
+FORMATS = ["png"]
 
 plt.rcParams.update({
     "font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9, "axes.edgecolor": MUTED,
@@ -45,6 +57,9 @@ plt.rcParams.update({
     "axes.spines.right": False, "legend.frameon": False, "lines.linewidth": 2,
     "lines.markersize": 6, "figure.facecolor": "white", "savefig.facecolor": "white",
 })
+LOG_FMT = FuncFormatter(lambda v, _: f"{v:g}" if f"{v:.1g}"[0] in "1235" else "")
+SAT_NOTE = (f"Faded: saturated points (under {SATURATION:.0%} of offered tokens/s delivered); "
+            "their latency mostly reflects queueing for the length of the run.")
 
 
 def workload_info(name):
@@ -64,6 +79,10 @@ def load(dirs, num_requests):
             p = mean_point(system, key, found[key])
             p["workload_name"], p["input_len"], p["output_len"] = workload_info(key[0])
             p["ok"] = p["failed"] == 0 and p["status"] == "complete"
+            p["offered_tok_s"] = p["rate"] * p["output_len"]
+            p["saturated"] = p["steady_tok_s"] < SATURATION * p["offered_tok_s"]
+            for name in SLOS:
+                p[f"attain_pct_{name}"] = 100 * p[f"good_frac_{name}"]
             points.append(p)
         print(f"{system}: {len(found)} points from {path}")
     return points
@@ -76,16 +95,22 @@ def workloads(points):
 
 
 def series(points, system, workload, key):
-    rows = sorted((p for p in points if p["system"] == system and p["workload"] == workload
+    return sorted((p for p in points if p["system"] == system and p["workload"] == workload
                    and p.get(key) is not None), key=lambda p: p["rate"])
-    return rows
 
 
-def plot_line(ax, rows, x, y, system, style="-", label=True, alpha=1.0):
+def plot_line(ax, rows, x, y, system, fade=True, label=True):
+    """Solid up to the first saturated point, faded after it (when fade is set)."""
     if not rows:
         return
-    ax.plot([r[x] for r in rows], [r[y] for r in rows], style, color=COLORS[system],
-            marker=MARKERS[system], alpha=alpha, label=NAMES[system] if label else None)
+    cut = next((i for i, r in enumerate(rows) if r["saturated"]), len(rows)) if fade else len(rows)
+    xs, ys = [r[x] for r in rows], [r[y] for r in rows]
+    kw = dict(color=COLORS[system], marker=MARKERS[system])
+    ax.plot(xs[:cut], ys[:cut], "-", label=NAMES[system] if label else None, **kw)
+    if cut < len(rows):  # Join the last unsaturated point to the faded tail.
+        start = max(cut - 1, 0)
+        ax.plot(xs[start:], ys[start:], "-", alpha=FADE, lw=1.5,
+                label=None if cut or not label else NAMES[system], **kw)
     bad = [r for r in rows if not r["ok"]]
     if bad:  # Hollow ring over points with failures.
         ax.scatter([r[x] for r in bad], [r[y] for r in bad], s=70, facecolors="white",
@@ -98,16 +123,22 @@ def column_title(w):
 
 
 def grid(nrows, ncols, height=3.2):
-    fig, axes = plt.subplots(nrows, ncols, figsize=(4.6 * ncols, height * nrows), squeeze=False)
-    return fig, axes
+    return plt.subplots(nrows, ncols, figsize=(4.6 * ncols, height * nrows), squeeze=False)
 
 
-def finish(fig, axes, title, out, stem, note=None):
-    handles, labels = axes[0][0].get_legend_handles_labels()
-    seen = dict(zip(labels, handles))
+def legend_handles(extra=()):
+    handles = [Line2D([], [], color=COLORS[s], marker=MARKERS[s], label=NAMES[s]) for s in SYSTEMS]
+    return handles + list(extra)
+
+
+FADED = Line2D([], [], color=MUTED, marker="o", alpha=FADE, lw=1.5, label="Saturated")
+
+
+def finish(fig, axes, title, out, stem, note=None, handles=None):
+    handles = handles or legend_handles()
     h = fig.get_figheight()  # Header spacing in inches, so it is the same at any figure height.
     fig.suptitle(title, y=1 - 0.05 / h, va="top", fontsize=12, color=INK)
-    fig.legend(seen.values(), seen.keys(), loc="upper center", ncol=len(seen),
+    fig.legend(handles=handles, loc="upper center", ncol=len(handles),
                bbox_to_anchor=(0.5, 1 - 0.35 / h), fontsize=9)
     for ax in axes.flat:
         if ax.get_yscale() == "log":  # Plain numbers instead of 2x10^0 on log axes.
@@ -118,50 +149,49 @@ def finish(fig, axes, title, out, stem, note=None):
     fig.tight_layout(rect=(0, 0.03 if note else 0, 1, 1 - 0.75 / h))
     for fmt in FORMATS:
         path = out / f"{stem}.{fmt}"
-        fig.savefig(path, dpi=180, bbox_inches="tight")
+        fig.savefig(path, dpi=200, bbox_inches="tight")
         print(f"Wrote {path}")
     plt.close(fig)
 
 
-LOG_FMT = FuncFormatter(lambda v, _: f"{v:g}" if f"{v:.1g}"[0] in "1235" else "")
-
-
-FAIL_NOTE = "Hollow markers: points with failed requests or an incomplete run."
-
-
 def fig_throughput(points, ws, out):
     fig, axes = grid(1, len(ws))
+    offered = Line2D([], [], color=MUTED, ls=":", lw=1.2, label="Offered tokens/s")
     for ax, w in zip(axes[0], ws):
         for s in SYSTEMS:
-            plot_line(ax, series(points, s, w, "tok_s"), "rate", "tok_s", s)
+            plot_line(ax, series(points, s, w, "tok_s"), "rate", "tok_s", s, fade=False)
         rates = sorted({p["rate"] for p in points if p["workload"] == w})
-        out_len = workload_info(w)[2]
-        ax.plot(rates, [r * out_len for r in rates], ":", color=MUTED, lw=1.2, label="Offered tokens/s")
+        ax.plot(rates, [r * workload_info(w)[2] for r in rates], ":", color=MUTED, lw=1.2)
         ax.set(title=column_title(w), xlabel="Offered load (req/s)", ylabel="Output tokens/s")
-        ax.set_ylim(bottom=0)
-    finish(fig, axes, "Output throughput vs offered load", out, "throughput_vs_load", FAIL_NOTE)
+        # Scale to the measured curves; the offered line may run off the top.
+        ax.set_ylim(0, 1.15 * max(p["tok_s"] for p in points if p["workload"] == w))
+    finish(fig, axes, "Output throughput vs offered load", out, "throughput_vs_load",
+           "Where a curve leaves the dotted line, the system has saturated: it cannot keep up "
+           "with the offered load.", legend_handles([offered]))
+
+
+def slo_line(ax, value, text):
+    ax.axhline(value, color=MUTED, lw=0.8, ls=":")
+    ax.annotate(text, (1, value), xycoords=("axes fraction", "data"), xytext=(-2, 3),
+                textcoords="offset points", ha="right", fontsize=7, color=MUTED)
 
 
 def fig_latency(points, ws, out):
-    metrics = [("ttft", "TTFT (ms)"), ("tpot", "TPOT (ms/token)"), ("e2e", "End-to-end latency (ms)")]
+    metrics = [("ttft", "p99 TTFT (ms)"), ("tpot", "p99 TPOT (ms/token)"),
+               ("e2e", "p99 end-to-end latency (ms)")]
     fig, axes = grid(len(metrics), len(ws))
     for row, (m, label) in zip(axes, metrics):
         for ax, w in zip(row, ws):
             for s in SYSTEMS:
                 plot_line(ax, series(points, s, w, f"{m}_p99"), "rate", f"{m}_p99", s)
-                plot_line(ax, series(points, s, w, f"{m}_p50"), "rate", f"{m}_p50", s,
-                          style="--", label=False, alpha=0.55)
             ax.set_yscale("log")
             ax.set(xlabel="Offered load (req/s)", ylabel=label)
             if m == "ttft":
                 ax.set_title(column_title(w))
             if m in ("ttft", "tpot"):
-                limit = SLOS["interactive"][0 if m == "ttft" else 1]
-                ax.axhline(limit, color=MUTED, lw=0.8, ls=":")
-                ax.annotate("interactive SLO", (ax.get_xlim()[0], limit), xytext=(4, 3),
-                            textcoords="offset points", fontsize=7, color=MUTED)
-    finish(fig, axes, "Latency vs offered load (solid: p99, dashed: p50; log scale)", out,
-           "latency_vs_load", FAIL_NOTE)
+                slo_line(ax, SLOS["interactive"][0 if m == "ttft" else 1], "interactive SLO")
+    finish(fig, axes, "p99 latency vs offered load (log scale)", out, "latency_vs_load",
+           SAT_NOTE + " p50 values are in plot_points.csv.", legend_handles([FADED]))
 
 
 def fig_pareto(points, ws, out):
@@ -173,31 +203,32 @@ def fig_pareto(points, ws, out):
                 rows = series(points, s, w, m)
                 plot_line(ax, rows, "tok_s", m, s)
                 for r in rows:
-                    ax.annotate(f"{r['rate']:g}", (r["tok_s"], r[m]), xytext=(4, 3),
-                                textcoords="offset points", fontsize=6.5, color=MUTED)
+                    if not r["saturated"]:  # Saturated points pile up; leave them unlabeled.
+                        ax.annotate(f"{r['rate']:g}", (r["tok_s"], r[m]), xytext=(4, 3),
+                                    textcoords="offset points", fontsize=6.5, color=MUTED)
             ax.set_yscale("log")
             ax.set(xlabel="Output tokens/s", ylabel=label)
             if m == "ttft_p99":
                 ax.set_title(column_title(w))
     finish(fig, axes, "Latency–throughput trade-off (down and right is better)", out, "pareto",
-           "Point labels: offered req/s. " + FAIL_NOTE)
+           "Point labels: offered req/s. " + SAT_NOTE, legend_handles([FADED]))
 
 
-def fig_goodput(points, ws, out):
+def fig_attainment(points, ws, out):
     fig, axes = grid(len(SLOS), len(ws))
     for i, (row, (name, (ttft, tpot))) in enumerate(zip(axes, SLOS.items())):
         for ax, w in zip(row, ws):
             for s in SYSTEMS:
-                plot_line(ax, series(points, s, w, f"goodput_{name}"), "rate", f"goodput_{name}", s)
+                plot_line(ax, series(points, s, w, f"attain_pct_{name}"), "rate",
+                          f"attain_pct_{name}", s)
+            slo_line(ax, 100 * ATTAINMENT, f"{ATTAINMENT:.0%} target")
             ax.set(xlabel="Offered load (req/s)",
-                   ylabel=f"Goodput, {name} (tok/s)")
-            ax.set_ylim(bottom=0)
+                   ylabel=f"Meeting {name} SLO (%)\nTTFT ≤ {ttft:g} ms, TPOT ≤ {tpot:g} ms")
+            ax.set_ylim(-3, 105)
             if i == 0:
                 ax.set_title(column_title(w))
-            ax.text(0.02, 0.95, f"TTFT ≤ {ttft:g} ms, TPOT ≤ {tpot:g} ms", transform=ax.transAxes,
-                    fontsize=7.5, color=MUTED, va="top")
-    finish(fig, axes, "Goodput: output tokens/s from requests meeting both SLO limits", out,
-           "goodput_vs_load", FAIL_NOTE)
+    finish(fig, axes, "SLO attainment: share of requests meeting both latency limits", out,
+           "slo_attainment", SAT_NOTE, legend_handles([FADED]))
 
 
 def fig_relative(points, ws, out):
@@ -212,39 +243,53 @@ def fig_relative(points, ws, out):
                 for p in series(points, s, w, m):
                     b = base.get((w, p["rate"]))
                     if b and b.get(m):
-                        rows.append(dict(p, ratio=p[m] / b[m], ok=p["ok"] and b["ok"]))
-                plot_line(ax, rows, "rate", "ratio", s)
-            ax.axhline(1, color=MUTED, lw=1, label="Colocated (= 1)")
+                        rows.append(dict(p, ratio=p[m] / b[m], ok=p["ok"] and b["ok"],
+                                         saturated=p["saturated"] or b["saturated"]))
+                plot_line(ax, rows, "rate", "ratio", s, fade=m != "tok_s")
+            ax.axhline(1, color=MUTED, lw=1)
             ax.set(xlabel="Offered load (req/s)", ylabel=label)
-            if m != "tok_s":
-                ax.set_yscale("log")
             if m == "tok_s":
                 ax.set_title(column_title(w))
+            else:
+                ax.set_yscale("log")
+    colocated = Line2D([], [], color=MUTED, lw=1, label="Colocated (= 1)")
+    handles = [h for h in legend_handles() if h.get_label() != NAMES["colocated"]]
     finish(fig, axes, "AFD variants relative to colocated at the same offered load", out,
            "relative_to_colocated",
-           "Throughput: above 1 is better. Latency: below 1 is better. "
-           "Hollow: either system had failures at that point.")
+           "Throughput: above 1 is better. Latency: below 1 is better; faded where either "
+           "system is saturated.", handles + [colocated, FADED])
+
+
+def slo_capacity(rows, name):
+    """Highest tested rate where it and every lower rate meet the attainment target."""
+    best = 0.0
+    for r in sorted(rows, key=lambda r: r["rate"]):
+        if r[f"good_frac_{name}"] < ATTAINMENT:
+            break
+        best = r["rate"]
+    return best
 
 
 def fig_summary(points, ws, out):
-    metrics = [("tok_s", "Peak output tokens/s")] + [
-        (f"goodput_{n}", f"Best goodput, {n} SLO (tok/s)") for n in SLOS]
-    fig, axes = grid(1, len(metrics), height=3.6)
+    panels = [("Peak output tokens/s", lambda rows: max(r["tok_s"] for r in rows), "%.0f")] + [
+        (f"Highest load meeting {name} SLO (req/s)", lambda rows, n=name: slo_capacity(rows, n), "%g")
+        for name in SLOS]
+    fig, axes = grid(1, len(panels), height=3.6)
     width = 0.8 / len(SYSTEMS)
-    for ax, (m, label) in zip(axes[0], metrics):
+    for ax, (title, value, fmt) in zip(axes[0], panels):
         for i, s in enumerate(SYSTEMS):
-            vals = [max((p[m] for p in points if p["system"] == s and p["workload"] == w), default=0)
-                    for w in ws]
+            vals = [value([p for p in points if p["system"] == s and p["workload"] == w]) for w in ws]
             xs = [j + (i - (len(SYSTEMS) - 1) / 2) * width for j in range(len(ws))]
             bars = ax.bar(xs, vals, width * 0.92, color=COLORS[s], label=NAMES[s])
-            ax.bar_label(bars, fmt="%.0f", fontsize=6.5, color=MUTED, padding=2)
+            ax.bar_label(bars, labels=[fmt % v if v else "none" for v in vals],
+                         fontsize=7, color=MUTED, padding=2)
         ax.set_xticks(range(len(ws)), [workload_info(w)[0] for w in ws])
-        ax.set(title=label)
+        ax.set(title=title)
         ax.grid(axis="x", visible=False)
-    finish(fig, axes, "Best result per workload across all offered loads", out, "summary_bars")
-
-
-FORMATS = ["png"]
+    rates = sorted({p["rate"] for p in points})
+    finish(fig, axes, "Capacity per workload", out, "summary_bars",
+           f"SLO panels: highest tested load ({', '.join(f'{r:g}' for r in rates)} req/s) at which "
+           f"it and every lower load had ≥ {ATTAINMENT:.0%} of requests meeting the SLO.")
 
 
 def main():
@@ -255,7 +300,8 @@ def main():
     ap.add_argument("-o", "--output-dir", type=Path, required=True)
     ap.add_argument("-n", "--num-requests", type=int, default=None,
                     help="Use only cases of this size (default: all but pilots)")
-    ap.add_argument("--formats", nargs="+", choices=("png", "pdf", "svg"), default=["png"])
+    ap.add_argument("--formats", nargs="+", choices=("png", "pdf", "svg"), default=["png"],
+                    help="pdf or svg give vector figures for print (default: png)")
     a = ap.parse_args()
     FORMATS = a.formats
     a.output_dir.mkdir(parents=True, exist_ok=True)
@@ -266,7 +312,7 @@ def main():
         w = csv.DictWriter(f, fieldnames=fields)
         w.writeheader()
         w.writerows(points)
-    for make in (fig_throughput, fig_latency, fig_pareto, fig_goodput, fig_relative, fig_summary):
+    for make in (fig_throughput, fig_latency, fig_pareto, fig_attainment, fig_relative, fig_summary):
         make(points, ws, a.output_dir)
 
 

@@ -35,7 +35,7 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 echo
 python3 analyze.py "$colocated" "$afd" "$afd_dbo" --labels colocated afd afd_dbo -o "$OUT/plots"
-python3 scripts/plot_comparison.py "$colocated" "$afd" "$afd_dbo" -n "$num_requests" -o "$OUT/figures"
+python3 scripts/plot_comparison.py "$colocated" "$afd" "$afd_dbo" -n "$num_requests" -o "$OUT/figures" --formats png pdf
 compare() {  # compare <label-a> <dir-a> <label-b> <dir-b>
   local dir="$OUT/$1_vs_$3"
   mkdir -p "$dir"
