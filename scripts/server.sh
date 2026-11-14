@@ -20,6 +20,8 @@ fi
 CONFIG_NAME="$(basename -- "$CONFIG")"
 REPORT="${AFD_PROFILE_OUTPUT:-${AFD_WORK:-$REPO_ROOT/results}/profiles/${CONFIG_NAME%.*}-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
 mkdir -p -- "$(dirname -- "$REPORT")"
+REPORT="$(cd -- "$(dirname -- "$REPORT")" && pwd)/$(basename -- "$REPORT")"
+export AFD_PROFILE_REPORT_PREFIX="$REPORT"
 echo "Nsight report prefix: $REPORT"
 
 # Keep this shell alive after Ctrl-C so it can export the finalized report.

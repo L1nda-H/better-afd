@@ -86,11 +86,29 @@ python scripts/analyze_profile.py "$AFD_WORK/profiles"
 
 The script analyzes every `.sqlite` or `.nsys-rep` capture directly in that
 directory, pairing files with the same prefix. It creates the minimal CCL-Bench
-metadata and SQLite link under `ccl-analysis/<capture>/`, runs communication
+metadata and SQLite link under the client's `results/<experiment>/ccl-analysis/<capture>/`, runs communication
 fraction, compute/communication overlap, and total communication time, and saves
 the results to `metrics.json` with individual metric logs. If Nsight Systems is
 available, it also saves `kernel_summary.txt`; a missing SQLite export is generated
 from the report when possible. Original capture files are retained.
+
+New profiled server runs write a small `<capture>.metadata.json` next to the raw
+trace, recording the client experiment directory from the resolved YAML. Analysis
+uses that mapping automatically, even when a profiling directory contains captures
+from different experiments. Raw traces remain on scratch; analysis outputs live
+with the client results. Captures cover a whole server session, so they are grouped
+at the experiment level rather than assigned to one workload/rate case.
+
+For an older capture without this metadata, select its results directory explicitly:
+
+```bash
+python scripts/analyze_profile.py /path/to/capture.sqlite \
+  --results-dir results/<experiment>
+```
+
+You can also point `--results-dir` at a specific existing client case directory.
+When analyzing multiple captures with this override, all go to that same directory;
+use a single capture file if they belong to different experiments.
 
 Use the analysis environment installed by `SETUP.md`. `CCL_BENCH_ROOT` selects the
 checkout; otherwise the script derives it from `AFD_WORK` or `PSCRATCH`. These

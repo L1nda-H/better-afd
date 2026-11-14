@@ -202,6 +202,13 @@ def server_manifest(config, config_path, **metadata):
     log_dir = state_path.parent
     log_dir.mkdir(parents=True, exist_ok=True)
     (log_dir / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
+    profile_prefix = os.environ.get("AFD_PROFILE_REPORT_PREFIX")
+    if os.environ.get("AFD_PROFILE") == "1" and profile_prefix:
+        write_json(Path(profile_prefix + ".metadata.json"), {
+            "benchmark_results_dir": str(log_dir.parent.resolve()),
+            "config_path": str(config_path.resolve()),
+            "capture_scope": "entire server session",
+        })
     state = {"pid": os.getpid(), "hostname": socket.gethostname(), "status": "starting",
              "config_path": str(config_path.resolve()), "fingerprint": server_fingerprint(config),
              "log_dir": str(log_dir), "slurm_job_id": os.environ["SLURM_JOB_ID"], **metadata}

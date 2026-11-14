@@ -27,10 +27,25 @@ def ccl_root():
     raise ValueError("Set CCL_BENCH_ROOT or source activate_ccl.sh first")
 
 
-def analyze(prefix, entrypoint):
+def results_directory(prefix, override):
+    if override is not None:
+        directory = override.expanduser().resolve()
+    else:
+        metadata = Path(str(prefix) + ".metadata.json")
+        if not metadata.is_file():
+            raise ValueError(
+                f"No results mapping for {prefix.name}. For older captures, pass "
+                "--results-dir results/<experiment> (or the specific client case directory).")
+        directory = Path(json.loads(metadata.read_text())["benchmark_results_dir"]).resolve()
+    if not directory.is_dir():
+        raise ValueError(f"Benchmark results directory does not exist: {directory}")
+    return directory
+
+
+def analyze(prefix, entrypoint, results_dir):
     report = Path(str(prefix) + ".nsys-rep")
     sqlite = Path(str(prefix) + ".sqlite")
-    destination = prefix.parent / "ccl-analysis" / prefix.name
+    destination = results_dir / "ccl-analysis" / prefix.name
     destination.mkdir(parents=True, exist_ok=True)
     nsys = shutil.which("nsys")
     if not sqlite.is_file():
@@ -63,6 +78,7 @@ def analyze(prefix, entrypoint):
     )
 
     result = {"source_sqlite": str(sqlite.resolve()), "capture_scope": "entire report",
+              "benchmark_results_dir": str(results_dir),
               "ccl_bench_root": str(entrypoint.parents[1]), "metrics": {}, "errors": {}}
     print(f"\nCapture: {prefix.name}", flush=True)
     for metric, unit in METRICS.items():
@@ -103,16 +119,19 @@ def analyze(prefix, entrypoint):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output_dir", type=Path, help="Directory containing .sqlite or .nsys-rep captures")
+    parser.add_argument("output_dir", type=Path, help="Capture directory, or one .sqlite/.nsys-rep file")
+    parser.add_argument("--results-dir", type=Path,
+                        help="Existing client results directory; required for captures without metadata")
     args = parser.parse_args()
     directory = args.output_dir.expanduser().resolve()
-    if not directory.is_dir():
-        parser.error(f"Not a directory: {directory}")
+    if not directory.is_dir() and not (directory.is_file() and directory.suffix in (".sqlite", ".nsys-rep")):
+        parser.error(f"Not a capture directory or file: {directory}")
     try:
         entrypoint = ccl_root().resolve() / "tools/main.py"
         if not entrypoint.is_file():
             raise ValueError(f"CCL-Bench entry point not found: {entrypoint}")
-        prefixes = sorted({p.with_suffix("") for p in directory.iterdir()
+        inputs = directory.iterdir() if directory.is_dir() else [directory]
+        prefixes = sorted({p.with_suffix("") for p in inputs
                            if p.is_file() and p.suffix in (".sqlite", ".nsys-rep")})
         if not prefixes:
             raise ValueError(f"No .sqlite or .nsys-rep captures found directly in {directory}")
@@ -121,8 +140,9 @@ def main():
         all_ok = True
         for prefix in prefixes:
             try:
-                all_ok = analyze(prefix, entrypoint) and all_ok
-            except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                results_dir = results_directory(prefix, args.results_dir)
+                all_ok = analyze(prefix, entrypoint, results_dir) and all_ok
+            except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
                 print(f"{prefix.name}: {error}", file=sys.stderr)
                 all_ok = False
         return 0 if all_ok else 1
