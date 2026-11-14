@@ -5,11 +5,7 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG="${1:-$REPO_ROOT/benchmarks/configs/baseline.yaml}"
 if [[ $# -gt 0 && "$1" != --* ]]; then shift; else CONFIG="$REPO_ROOT/benchmarks/configs/baseline.yaml"; fi
 # Opt in with AFD_PROFILE=1; AFD_PROFILE_OUTPUT is an optional report prefix.
-# A dry run must never start the profiler or create artifacts.
 PROFILE="${AFD_PROFILE:-0}"
-for arg in "$@"; do
-  if [[ "$arg" == --dry-run ]]; then PROFILE=0; fi
-done
 if [[ "$PROFILE" == 0 ]]; then
   exec python3 "$REPO_ROOT/benchmarks/serve.py" --config "$CONFIG" "$@"
 elif [[ "$PROFILE" != 1 ]]; then

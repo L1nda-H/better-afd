@@ -1,0 +1,65 @@
+# Just a test script for seeing if we can serve multinode + specify attention and ffn gpus per node
+# Two-node counterpart of baseline.yaml. Reserve resources with salloc first:
+# salloc -N 2 -C 'gpu&hbm40g' --gpus-per-node 2 -q interactive -t 01:00:00 -A m4999
+model: deepseek-ai/DeepSeek-V2-Lite
+precision: bf16
+seed: 42
+total_gpus: 4
+workloads:
+  - name: short
+    input_len: 128
+    output_len: 128
+  - name: prefill_heavy
+    input_len: 2048
+    output_len: 128
+  - name: decode_heavy
+    input_len: 128
+    output_len: 512
+num_requests: 200
+warmup_requests: 20
+request_rates: [1, 2, 4, 8]
+repeats: 1
+streaming: true
+
+system:
+  type: afd
+  attention_gpus: 2
+  ffn_gpus: 2
+  placement:
+    - node: 0
+      allocated_gpus: 2
+      attention_gpus: 2
+      ffn_gpus: 0
+    - node: 1
+      allocated_gpus: 2
+      attention_gpus: 0
+      ffn_gpus: 2
+  connector: P2pNcclAFDConnector
+  connector_host: auto   # Resolves to the node with FFN rank 0.
+  connector_port: 6269
+  connector_options: {}
+
+server:
+  model_path: ${MODEL_PATH}
+  host: 0.0.0.0
+  port: 8000
+  ffn_port: 8001
+  env:
+    VLLM_USE_V2_MODEL_RUNNER: "1"
+  options:
+    max_num_seqs: 64
+    max_num_batched_tokens: 64
+    max_model_len: 4096
+    enforce_eager: true
+    trust_remote_code: true
+    enable_dbo: false
+    enable_prefix_caching: false
+  attention_options: {}
+  ffn_options: {}
+
+client:
+  output_dir: results
+  tokenizer_revision: null
+  ready_timeout_s: 600
+  request_timeout_s: 300
+  require_server_manifest: true
