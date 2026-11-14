@@ -56,3 +56,23 @@ Use the same YAML in both terminals; replace `<config>`, `<account>`, and
 
 Restart the server after changing serving settings in the YAML. Run one benchmark
 client at a time. See [benchmarks/README.md](benchmarks/README.md) for details.
+
+## Optional Nsight profiling for CCL-Bench
+
+Load the site's Nsight Systems module in the serving terminal, then enable
+profiling without changing the YAML or client command:
+
+```bash
+AFD_PROFILE=1 bash scripts/server.sh benchmarks/configs/<config>.yaml
+```
+
+Run `scripts/client.sh` normally in the second terminal. After the client finishes,
+stop the server with Ctrl-C and wait for the report and automatic SQLite export
+to finish before releasing the allocation. Reports go under `$AFD_WORK/profiles/`
+(or `results/profiles/` if `AFD_WORK` is unset), with unique timestamped names.
+Set `AFD_PROFILE_OUTPUT=/path/to/report-prefix` to choose a different prefix.
+
+The capture covers startup, warm-up, and the benchmark across both roles and
+their child workers. It does not isolate the measured interval or run CCL-Bench
+metrics; those require a prepared workload card alongside the SQLite export.
+Profiling is off by default, and `--dry-run` never starts Nsight.
