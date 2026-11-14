@@ -76,3 +76,23 @@ The capture covers startup, warm-up, and the benchmark across both roles and
 their child workers. It does not isolate the measured interval or run CCL-Bench
 metrics; those require a prepared workload card alongside the SQLite export.
 Profiling is off by default, and `--dry-run` never starts Nsight.
+
+Analyze a profiling output directory after the serving process has stopped:
+
+```bash
+source activate_ccl.sh
+python scripts/analyze_profile.py "$AFD_WORK/profiles"
+```
+
+The script analyzes every `.sqlite` or `.nsys-rep` capture directly in that
+directory, pairing files with the same prefix. It creates the minimal CCL-Bench
+metadata and SQLite link under `ccl-analysis/<capture>/`, runs communication
+fraction, compute/communication overlap, and total communication time, and saves
+the results to `metrics.json` with individual metric logs. If Nsight Systems is
+available, it also saves `kernel_summary.txt`; a missing SQLite export is generated
+from the report when possible. Original capture files are retained.
+
+Use the analysis environment installed by `SETUP.md`. `CCL_BENCH_ROOT` selects the
+checkout; otherwise the script derives it from `AFD_WORK` or `PSCRATCH`. These
+metrics cover the entire capture and do not replace the client's latency and
+throughput results. Missing or failed metrics cause a nonzero exit status.
