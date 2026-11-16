@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "measurement_duration_s": 65.35632818902377,
+  "measurement_window": "first scheduled arrival through last completion/failure",
+  "num_requests": 2000,
+  "completed_requests": 2000,
+  "failed_requests": 0,
+  "output_tokens": 256000,
+  "completed_requests_per_s": 30.601474339494622,
+  "output_tokens_per_s": 3916.9887154553116,
+  "ttft_ms": {
+    "count": 2000,
+    "mean": 10607.766931963268,
+    "p50": 10634.08900151262,
+    "p95": 20681.654495798284,
+    "p99": 21507.114040263696
+  },
+  "tpot_ms": {
+    "count": 2000,
+    "mean": 107.45254991560216,
+    "p50": 119.52513800044801,
+    "p95": 119.75489808814821,
+    "p99": 119.83939376201363
+  },
+  "e2e_latency_ms": {
+    "count": 2000,
+    "mean": 24264.876404814193,
+    "p50": 25141.403198998887,
+    "p95": 30837.589026486967,
+    "p99": 31244.45135656162
+  },
+  "client_dispatch_lag_ms": {
+    "count": 2000,
+    "mean": 1.5607270390753127,
+    "p50": 0.6822395367320766,
+    "p95": 7.348468776445915,
+    "p99": 19.051641856481236
+  },
+  "inter_chunk_latency_ms": {
+    "count": 247709,
+    "mean": 110.18149392457664,
+    "p50": 117.94827005360276,
+    "p95": 139.7311712382361,
+    "p99": 239.4581778207793
+  },
+  "itl_ms": null,
+  "itl_note": "SSE chunks can contain multiple tokens; chunk gaps are not token ITL",
+  "status": "complete",
+  "expected_requests": 2000
+}

@@ -38,17 +38,20 @@ def build_commands(config, devices, placement=None):
         raise ValueError(f"Not enough distinct visible GPUs: need {required}, found {len(devices)}")
     common = ["vllm", "serve", server["model_path"], "--served-model-name", config["model"],
               "--dtype", {"bf16": "bfloat16", "fp16": "float16", "fp32": "float32"}[config["precision"]],
-              "--seed", str(config["seed"]), "--host", server["host"], "--data-parallel-size", "1"]
+              "--seed", str(config["seed"]), "--host", server["host"]]
+    dp = system.get("data_parallel_size", 1)
     roles = [("colocated", devices[:config["total_gpus"]], server["port"])]
     if system["type"] == "afd":
         counts = system if placement is None else placement
         split = counts["attention_gpus"]
+        dp = system.get("role_data_parallel_size", 1)
         roles = [("attention", devices[:split], server["port"]),
                  ("ffn", devices[split:split + counts["ffn_gpus"]], server["ffn_port"])]
         roles = [entry for entry in roles if entry[1]]
     commands = []
     for role, role_devices, port in roles:
-        args = common + ["--tensor-parallel-size", str(len(role_devices)), "--port", str(port)]
+        args = common + ["--data-parallel-size", str(dp),
+                         "--tensor-parallel-size", str(len(role_devices) // dp), "--port", str(port)]
         options = dict(server["options"])
         if role != "colocated":
             options.update(server[f"{role}_options"])
@@ -60,6 +63,26 @@ def build_commands(config, devices, placement=None):
         args += option_args(options)
         commands.append({"role": role, "devices": role_devices, "argv": args})
     return commands
+
+
+def wait_for_port(host, port, timeout=120):
+    """Fail only if something is still listening on the port after `timeout` s.
+
+    SO_REUSEADDR matches how vLLM binds, so sockets left in TIME_WAIT by a
+    server that just stopped don't count as busy; a live listener still does.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        with socket.socket() as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind((host, port))
+                return
+            except OSError as error:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f"Port {host}:{port} is still in use after {timeout} s "
+                                       "(another server running?)") from error
+        time.sleep(2)
 
 
 def stop_processes(processes, signum=signal.SIGTERM, timeout=15):
@@ -146,12 +169,15 @@ def resolve_placement(config, hosts):
     return runtime, endpoint
 
 
-def srun_command(entry, config_path, connector_host):
-    return ["srun", "--nodes=1", "--ntasks=1", f"--nodelist={entry['hostname']}",
+def srun_command(entry, config_path, connector_host, system_name=None):
+    command = ["srun", "--nodes=1", "--ntasks=1", f"--nodelist={entry['hostname']}",
             f"--gpus-per-node={entry['allocated_gpus']}", "--gpu-bind=none", "--export=ALL",
             "--kill-on-bad-exit=1", "--quit-on-interrupt", sys.executable, str(Path(__file__).resolve()),
             "--config", str(config_path.resolve()), "--node-worker", str(entry["node"]),
             "--connector-host", connector_host]
+    if system_name is not None:
+        command += ["--system", system_name]
+    return command
 
 
 def worker_environment(config):
@@ -174,8 +200,7 @@ def run_roles(config, log_dir, on_start=None, placement=None):
     if any(command["role"] == "ffn" for command in commands):
         ports.append((system["connector_host"], system["connector_port"]))
     for host, port in ports:
-        with socket.socket() as probe:
-            probe.bind((host, port))
+        wait_for_port(host, port)
     env = worker_environment(config)
     with ExitStack() as stack, managed_processes() as processes:
         for command in commands:
@@ -216,7 +241,8 @@ def server_manifest(config, config_path, **metadata):
         state.update(status="running", commands=commands, processes=processes)
         write_json(log_dir / "commands.json", commands)
         write_json(state_path, state)
-        print(f"Server logs: {log_dir}\nClient: bash scripts/client.sh {shlex.quote(str(config_path))}", flush=True)
+        selector = f" --system {shlex.quote(config['system_name'])}" if config.get("system_name") else ""
+        print(f"Server logs: {log_dir}\nClient: bash scripts/client.sh {shlex.quote(str(config_path))}{selector}", flush=True)
     try:
         write_json(state_path, state)
         yield log_dir, started
@@ -244,7 +270,7 @@ def serve_placed(config, config_path):
     runtime, endpoint = resolve_placement(config, result.stdout.splitlines())
     connector_host = runtime["system"]["connector_host"]
     launches = [{"node": entry["node"], "hostname": entry["hostname"],
-                 "argv": srun_command(entry, config_path, connector_host)}
+                 "argv": srun_command(entry, config_path, connector_host, config.get("system_name"))}
                 for entry in runtime["system"]["placement"]]
     with server_manifest(config, config_path, base_url=endpoint, connector_host=connector_host) as (log_dir, started):
         env = dict(os.environ)
@@ -273,11 +299,26 @@ def serve(config, config_path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--system", help="Entry of the config's systems: section to launch")
+    parser.add_argument("--dry-run", action="store_true", help="Print commands without allocating GPUs or starting servers")
     parser.add_argument("--node-worker", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--connector-host", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
-        config = load_config(args.config)
+        config = load_config(args.config, args.system)
+        if args.dry_run:
+            placements = [None]
+            if "placement" in config["system"]:
+                nodes = max(entry["node"] for entry in config["system"]["placement"]) + 1
+                config, endpoint = resolve_placement(config, [f"<node-{i}>" for i in range(nodes)])
+                placements = config["system"]["placement"]
+                print(f"Target: {endpoint}")
+            for placement in placements:
+                count = config["total_gpus"] if placement is None else placement["allocated_gpus"]
+                prefix = "" if placement is None else f"node {placement['node']}: "
+                for command in build_commands(config, [str(i) for i in range(count)], placement):
+                    print(f"{prefix}{command['role']}: CUDA_VISIBLE_DEVICES={','.join(command['devices'])} {shlex.join(command['argv'])}")
+            return 0
         if args.node_worker is not None:
             if args.connector_host is None or "placement" not in config["system"]:
                 raise ValueError("--node-worker requires placement and --connector-host")

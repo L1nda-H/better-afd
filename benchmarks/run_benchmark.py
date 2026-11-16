@@ -6,6 +6,7 @@ import hashlib
 import importlib.metadata
 import json
 import math
+import os
 from pathlib import Path
 import platform
 import random
@@ -24,10 +25,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def case_name(config, workload, rate, repeat, pilot=False):
+    # The default tokenizer is this user's local checkpoint copy; name it by
+    # the model instead so every teammate gets the same case folder.
+    tokenizer = config["client"]["tokenizer"]
+    if tokenizer == config["server"]["model_path"]:
+        tokenizer = config["model"]
     settings = {"schema_version": 1, "workload": workload, "request_rate": float(rate),
             "repeat": repeat, "num_requests": config["num_requests"],
             "warmup_requests": config["warmup_requests"], "seed": config["seed"],
-            "tokenizer": config["client"]["tokenizer"],
+            "tokenizer": tokenizer,
             "tokenizer_revision": config["client"]["tokenizer_revision"],
             "request_timeout_s": config["client"]["request_timeout_s"], "pilot": pilot}
     name = (f"{workload['name']}_in{workload['input_len']}_out{workload['output_len']}"
@@ -184,6 +190,30 @@ def summarize(rows, elapsed):
             "status": "complete" if len(successful) == len(rows) else "failed"}
 
 
+async def wait_server_state(config, server_pid, timeout):
+    """Wait for the server launched by this batch run to publish its manifest."""
+    if server_pid <= 0:
+        raise ValueError("Server PID must be positive")
+    deadline = time.monotonic() + timeout
+    last_error = "manifest not ready"
+    while True:
+        try:
+            os.kill(server_pid, 0)
+        except ProcessLookupError as error:
+            raise RuntimeError(f"Server PID {server_pid} exited before publishing its manifest") from error
+        try:
+            state = read_server_state(config)
+            if state and state["pid"] == server_pid:
+                return state
+            last_error = f"Manifest does not belong to server PID {server_pid}"
+        except (ValueError, FileNotFoundError) as error:
+            last_error = str(error)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(f"Server manifest timeout: {last_error}")
+        await asyncio.sleep(min(.5, remaining))
+
+
 async def wait_ready(session, base_url, model, timeout):
     deadline = time.monotonic() + timeout
     last_error = "not ready"
@@ -274,7 +304,7 @@ async def run_case(session, args, config, workload, rate, repeat, token_ids, sui
 
 
 async def main_async(args):
-    config = load_config(args.config)
+    config = load_config(args.config, args.system)
     args.base_url = ("<attention-host-from-manifest>/v1" if "placement" in config["system"]
                      else base_url(config))
     args.served_model = config["model"]
@@ -312,7 +342,11 @@ async def main_async(args):
     if not pending:
         print(f"All selected cases are complete: {suite}", flush=True)
         return 0
-    server_state = read_server_state(config)
+    if args.server_pid is not None:
+        print(f"Waiting for server PID {args.server_pid} to publish its manifest", flush=True)
+        server_state = await wait_server_state(config, args.server_pid, args.ready_timeout)
+    else:
+        server_state = read_server_state(config)
     args.base_url = base_url(config, server_state)
     from transformers import AutoTokenizer
     tokenizer = AutoTokenizer.from_pretrained(args.tokenizer or config["model"],
@@ -361,6 +395,9 @@ async def main_async(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--system", help="Entry of the config's systems: section to benchmark")
+    parser.add_argument("--server-pid", type=int,
+                        help="Wait for this local server's manifest before benchmarking")
     parser.add_argument("--workload", action="append", help="Select workload; may be repeated")
     parser.add_argument("--pilot", action="store_true", help="First selected workload/rate, 5 requests, 1 repeat")
     parser.add_argument("--dry-run", action="store_true", help="Validate config and print case count; no network/model load")

@@ -1,0 +1,50 @@
+[
+  {
+    "role": "colocated",
+    "devices": [
+      "0",
+      "1",
+      "2",
+      "3"
+    ],
+    "argv": [
+      "vllm",
+      "serve",
+      "/pscratch/sd/d/dcl252/better-afd-work/models/DeepSeek-V2-Lite",
+      "--served-model-name",
+      "deepseek-ai/DeepSeek-V2-Lite",
+      "--dtype",
+      "bfloat16",
+      "--seed",
+      "42",
+      "--host",
+      "127.0.0.1",
+      "--data-parallel-size",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--port",
+      "8000",
+      "--max-model-len",
+      "4096",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--enable-expert-parallel",
+      "--api-server-count",
+      "4",
+      "--async-scheduling",
+      "--no-enforce-eager",
+      "--compilation-config",
+      "{\"cudagraph_mode\": \"FULL_DECODE_ONLY\"}",
+      "--trust-remote-code",
+      "--no-enable-dbo",
+      "--no-enable-prefix-caching",
+      "--max-num-seqs",
+      "256",
+      "--max-num-batched-tokens",
+      "2048",
+      "--max-cudagraph-capture-size",
+      "256"
+    ]
+  }
+]

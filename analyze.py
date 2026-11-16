@@ -3,7 +3,7 @@
 
     python analyze.py results/<experiment> [results/<other-experiment>]
 
-See ANALYSIS.md for metrics, aggregation, and output descriptions.
+Writes runs.csv, aggregate.csv and per-workload plots (Pareto frontier, latency CDFs).
 """
 import argparse
 import csv
@@ -67,6 +67,10 @@ def load_cases(directories, labels):
                 'warmup_requests', 'dataset', 'arrival_distribution', 'sampling',
                 'request_timeout_s', 'tokenizer', 'tokenizer_revision')}
             protocol['workload'] = workload
+            # Each teammate's tokenizer lives under their own scratch folder; the same
+            # model with a different path is the same protocol.
+            if protocol['tokenizer']:
+                protocol['tokenizer'] = Path(protocol['tokenizer']).name
             key = json.dumps(protocol, sort_keys=True)
             row = dict(experiment=label, source=str(path.resolve()),
                        workload=workload['name'], input_len=workload['input_len'],

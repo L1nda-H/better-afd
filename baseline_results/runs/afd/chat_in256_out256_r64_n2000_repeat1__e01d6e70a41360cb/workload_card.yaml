@@ -1,0 +1,37 @@
+version: 1
+description: Unoptimized serving baseline; synthetic random token IDs
+hf_url: https://huggingface.co/deepseek-ai/DeepSeek-V2-Lite
+trace_url: null
+workload:
+  model:
+    phase: serving
+    precision: bf16
+  data:
+    input_len: 256
+    output_len: 256
+    dataset: synthetic_random_token_ids
+hardware:
+  xpu_spec:
+    type: GPU
+    total_count: 4
+Model-executor:
+  framework:
+    name: vllm
+benchmark:
+  system:
+    type: afd
+    attention_gpus: 2
+    ffn_gpus: 2
+    role_data_parallel_size: 2
+    connector: P2pNcclAFDConnector
+    connector_host: 127.0.0.1
+    connector_port: 6269
+    connector_options: {}
+  request_rate: 64
+  num_requests: 2000
+  repeat: 1
+metric_source:
+  traces: []
+  metrics_specific_trace:
+  - summary.json
+  - request_results.jsonl

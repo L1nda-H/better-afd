@@ -1,4 +1,5 @@
 """One configuration loader shared by the server and benchmark client."""
+import copy
 import hashlib
 import json
 import math
@@ -21,14 +22,24 @@ def experiment_name(config):
     """Shared output group for server artifacts and client measurements."""
     system = {key: value for key, value in config["system"].items()
               if key not in ("connector_host", "connector_port")}
+    # model_path is where this user's checkpoint copy lives (their $PSCRATCH),
+    # not a benchmark setting; leaving it out gives every teammate the same
+    # folder name for the same system, so shared results line up.
     server = {key: value for key, value in config["server"].items()
-              if key not in ("host", "port", "ffn_port")}
+              if key not in ("host", "port", "ffn_port", "model_path")}
     settings = {"schema_version": 1, "model": config["model"], "precision": config["precision"],
                 "seed": config["seed"], "total_gpus": config["total_gpus"],
                 "system": system, "server": server}
-    name = (f"afd_a{system['attention_gpus']}_f{system['ffn_gpus']}" if system["type"] == "afd"
-            else f"colocated_tp{system['tensor_parallel_size']}")
-    options = config["server"]["options"]
+    afd = system["type"] == "afd"
+    if afd:
+        name = f"afd_a{system['attention_gpus']}_f{system['ffn_gpus']}"
+        dp = system.get("role_data_parallel_size", 1)
+        if dp > 1:
+            name += f"_dp{dp}"
+    else:
+        # Name by full layout so DP4/TP1 and DP1/TP4 runs never share a folder.
+        name = f"colocated_dp{system.get('data_parallel_size', 1)}_tp{system['tensor_parallel_size']}"
+    options = dict(config["server"]["options"], **(config["server"]["attention_options"] if afd else {}))
     for key, label in (("enable_dbo", "dbo"), ("enable_prefix_caching", "prefix"),
                        ("max_num_seqs", "seqs"), ("max_num_batched_tokens", "batch")):
         if key in options:
@@ -83,10 +94,45 @@ def validate_placement(config):
         raise ValueError("Explicit placement requires connector_host: auto (FFN rank 0 owns rendezvous)")
 
 
-def load_config(path):
+def select_system(config, name):
+    """Resolve one entry of a top-level `systems:` mapping into a flat config.
+
+    Each entry holds a `system` section and optional `server` overrides; mapping
+    values (options, attention_options, ffn_options, env) merge into the shared
+    server section, other values replace it.
+    """
+    systems = config.pop("systems", None)
+    if systems is None:
+        if name is not None:
+            raise ValueError("--system given but the config has no systems: section")
+        return config
+    if not isinstance(systems, dict) or not systems:
+        raise ValueError("systems must be a nonempty mapping")
+    if name is None:
+        raise ValueError(f"Choose a system with --system: {', '.join(systems)}")
+    if name not in systems:
+        raise ValueError(f"Unknown system {name!r}; choose from {', '.join(systems)}")
+    if "system" in config:
+        raise ValueError("Put system settings under systems.<name>.system, not at the top level")
+    choice = copy.deepcopy(systems[name])
+    if not isinstance(choice, dict) or set(choice) - {"system", "server"} or "system" not in choice:
+        raise ValueError(f"systems.{name} must contain system and optional server")
+    config["system"] = choice["system"]
+    server = config.setdefault("server", {})
+    for key, value in (choice.get("server") or {}).items():
+        if isinstance(value, dict) and isinstance(server.get(key), dict):
+            server[key] = dict(server[key], **value)
+        else:
+            server[key] = value
+    config["system_name"] = name
+    return config
+
+
+def load_config(path, system=None):
     config = yaml.safe_load(Path(path).read_text())
     if not isinstance(config, dict):
         raise ValueError("Config must be a YAML mapping")
+    config = select_system(copy.deepcopy(config), system)
     for field in ("model", "precision", "system", "workloads", "request_rates", "seed"):
         if field not in config:
             raise ValueError(f"Missing config field: {field}")
@@ -119,10 +165,16 @@ def load_config(path):
         reserved = {"role", "connector", "host", "port", "num_attention_ranks", "num_ffn_ranks"}
         if not isinstance(system["connector_options"], dict) or reserved.intersection(system["connector_options"]):
             raise ValueError("connector_options must be a mapping and cannot override generated AFD fields")
+        role_dp = system.get("role_data_parallel_size", 1)
+        if type(role_dp) is not int or role_dp < 1 or any(count % role_dp for count in counts):
+            raise ValueError("role_data_parallel_size must evenly divide attention_gpus and ffn_gpus")
     else:
-        system.setdefault("tensor_parallel_size", config["total_gpus"])
-        if system["tensor_parallel_size"] != config["total_gpus"]:
-            raise ValueError("Single-node colocated runner uses all total_gpus for tensor parallelism")
+        dp = system.get("data_parallel_size", 1)
+        if type(dp) is not int or dp < 1 or config["total_gpus"] % dp:
+            raise ValueError("data_parallel_size must evenly divide total_gpus")
+        system.setdefault("tensor_parallel_size", config["total_gpus"] // dp)
+        if system["tensor_parallel_size"] * dp != config["total_gpus"]:
+            raise ValueError("Colocated tensor_parallel_size * data_parallel_size must equal total_gpus")
     validate_placement(config)
     if "placement" not in system and system.get("connector_host") == "auto":
         raise ValueError("connector_host: auto requires system.placement")
