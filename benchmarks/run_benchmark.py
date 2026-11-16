@@ -275,7 +275,8 @@ async def run_case(session, args, config, workload, rate, repeat, token_ids, sui
 
 async def main_async(args):
     config = load_config(args.config)
-    args.base_url = base_url(config)
+    args.base_url = ("<attention-host-from-manifest>/v1" if "placement" in config["system"]
+                     else base_url(config))
     args.served_model = config["model"]
     args.output_dir = Path(config["client"]["output_dir"])
     args.tokenizer = config["client"]["tokenizer"]
@@ -312,6 +313,7 @@ async def main_async(args):
         print(f"All selected cases are complete: {suite}", flush=True)
         return 0
     server_state = read_server_state(config)
+    args.base_url = base_url(config, server_state)
     from transformers import AutoTokenizer
     tokenizer = AutoTokenizer.from_pretrained(args.tokenizer or config["model"],
                                               revision=args.tokenizer_revision,
@@ -343,7 +345,8 @@ async def main_async(args):
     # No connector limit: requests arrive independently of server completion.
     for workload, rate, repeat in pending:
         current_server = read_server_state(config)
-        if server_state and current_server["pid"] != server_state["pid"]:
+        if server_state and ((current_server.get("hostname"), current_server["pid"])
+                             != (server_state.get("hostname"), server_state["pid"])):
             raise RuntimeError("Server restarted during the benchmark; start a fresh client run")
         # Close the connection pool before preparing the next case.
         connector = aiohttp.TCPConnector(limit=0)

@@ -5,6 +5,7 @@ import math
 import os
 from pathlib import Path
 import re
+import socket
 
 import yaml
 
@@ -45,6 +46,43 @@ def local_path(value):
     return path if path.is_absolute() else ROOT / path
 
 
+def validate_placement(config):
+    """Validate logical placement, independently of a live Slurm allocation."""
+    system = config["system"]
+    placement = system.get("placement")
+    if "placement" not in system:
+        return
+    if system["type"] != "afd":
+        raise ValueError("system.placement currently supports AFD only")
+    if not isinstance(placement, list) or not placement:
+        raise ValueError("system.placement must be a nonempty list")
+    nodes = set()
+    keys = {"node", "allocated_gpus", "attention_gpus", "ffn_gpus"}
+    for entry in placement:
+        if not isinstance(entry, dict) or set(entry) != keys:
+            raise ValueError(f"Each placement entry requires exactly {sorted(keys)}")
+        if any(type(entry[key]) is not int or entry[key] < 0 for key in keys):
+            raise ValueError("Placement node indices and GPU counts must be nonnegative integers")
+        if entry["node"] in nodes:
+            raise ValueError("Placement node indices must be unique")
+        nodes.add(entry["node"])
+        used = entry["attention_gpus"] + entry["ffn_gpus"]
+        if not 0 < used <= entry["allocated_gpus"]:
+            raise ValueError("Each placement must use at least one GPU and fit allocated_gpus")
+    for role in ("attention", "ffn"):
+        counts = [entry[f"{role}_gpus"] for entry in placement]
+        if sum(counts) != system[f"{role}_gpus"]:
+            raise ValueError(f"Placement {role}_gpus sum must match system.{role}_gpus")
+        if sum(count > 0 for count in counts) != 1:
+            raise ValueError(f"The {role} role must fit on one node; distributed role workers are not supported")
+    if system["connector"] != "P2pNcclAFDConnector":
+        raise ValueError("Explicit placement currently supports P2pNcclAFDConnector only")
+    if system["attention_gpus"] < system["ffn_gpus"]:
+        raise ValueError("P2pNcclAFDConnector requires attention_gpus >= ffn_gpus")
+    if system["connector_host"] != "auto":
+        raise ValueError("Explicit placement requires connector_host: auto (FFN rank 0 owns rendezvous)")
+
+
 def load_config(path):
     config = yaml.safe_load(Path(path).read_text())
     if not isinstance(config, dict):
@@ -75,7 +113,7 @@ def load_config(path):
         if any(type(count) is not int or count < 1 for count in counts) or sum(counts) != config["total_gpus"]:
             raise ValueError("Positive attention_gpus + ffn_gpus must equal total_gpus")
         system.setdefault("connector", "P2pNcclAFDConnector")
-        system.setdefault("connector_host", "127.0.0.1")
+        system.setdefault("connector_host", "auto" if "placement" in system else "127.0.0.1")
         system.setdefault("connector_port", 6269)
         system.setdefault("connector_options", {})
         reserved = {"role", "connector", "host", "port", "num_attention_ranks", "num_ffn_ranks"}
@@ -85,6 +123,9 @@ def load_config(path):
         system.setdefault("tensor_parallel_size", config["total_gpus"])
         if system["tensor_parallel_size"] != config["total_gpus"]:
             raise ValueError("Single-node colocated runner uses all total_gpus for tensor parallelism")
+    validate_placement(config)
+    if "placement" not in system and system.get("connector_host") == "auto":
+        raise ValueError("connector_host: auto requires system.placement")
     if not isinstance(config["request_rates"], list) or not config["request_rates"] or any(
         type(rate) not in (int, float) or not math.isfinite(rate) or rate <= 0
         for rate in config["request_rates"]
@@ -117,7 +158,9 @@ def load_config(path):
     if model_path.startswith(("/", ".")):
         model_path = str(local_path(model_path).resolve())
     server["model_path"] = model_path
-    server.setdefault("host", "127.0.0.1")
+    server.setdefault("host", "0.0.0.0" if "placement" in system else "127.0.0.1")
+    if "placement" in system and server["host"] != "0.0.0.0":
+        raise ValueError("Explicit placement requires server.host: 0.0.0.0")
     server.setdefault("port", 8000)
     server.setdefault("ffn_port", 8001)
     server.setdefault("env", {})
@@ -154,6 +197,8 @@ def load_config(path):
     client.setdefault("require_server_manifest", True)
     if type(client["require_server_manifest"]) is not bool:
         raise ValueError("client.require_server_manifest must be boolean")
+    if "placement" in system and not client["require_server_manifest"]:
+        raise ValueError("Explicit placement requires client.require_server_manifest for endpoint discovery")
     for key, default in (("ready_timeout_s", 600), ("request_timeout_s", 300)):
         client.setdefault(key, default)
         if type(client[key]) not in (int, float) or not math.isfinite(client[key]) or client[key] <= 0:
@@ -161,7 +206,11 @@ def load_config(path):
     return config
 
 
-def base_url(config):
+def base_url(config, state=None):
+    if "placement" in config["system"]:
+        if state is None:
+            raise ValueError("Placed server endpoint requires the runtime manifest")
+        return state["base_url"]
     host = config["server"]["host"]
     if host == "0.0.0.0":
         host = "127.0.0.1"
@@ -181,15 +230,17 @@ def read_server_state(config):
     path = server_state_path(config)
     if not path.exists():
         if config["client"]["require_server_manifest"]:
-            raise ValueError("No local server manifest; start scripts/server.sh with the same YAML first")
+            raise ValueError("No server manifest; start scripts/server.sh with the same YAML first")
         return None
     state = json.loads(path.read_text())
     if state["fingerprint"] != server_fingerprint(config):
         raise ValueError("Server settings differ from YAML; restart server.sh with this configuration")
-    if state["status"] != "running":
+    allowed = ("starting", "running") if "placement" in config["system"] else ("running",)
+    if state["status"] not in allowed:
         raise ValueError("Server manifest is stopped; restart server.sh")
-    try:
-        os.kill(state["pid"], 0)
-    except ProcessLookupError as error:
-        raise ValueError("Stale server manifest; restart server.sh") from error
+    if state.get("hostname", socket.gethostname()) == socket.gethostname():
+        try:
+            os.kill(state["pid"], 0)
+        except ProcessLookupError as error:
+            raise ValueError("Stale server manifest; restart server.sh") from error
     return state
