@@ -48,9 +48,13 @@ fi
 trap - INT
 
 shopt -s nullglob
-REPORTS=("$REPORT".nsys-rep "$REPORT"-*.nsys-rep)
+REPORTS=()
+[[ -f "$REPORT.nsys-rep" ]] && REPORTS+=("$REPORT.nsys-rep")
+for ROLE_REPORT in "$REPORT"-*.nsys-rep; do
+  REPORTS+=("$ROLE_REPORT")
+done
 if [[ ${#REPORTS[@]} -eq 0 ]]; then
-  echo "No Nsight role reports produced at $REPORT-*.nsys-rep" >&2
+  echo "No Nsight reports produced for prefix $REPORT" >&2
   if [[ "$STATUS" == 0 ]]; then STATUS=1; fi
 else
   for ROLE_REPORT in "${REPORTS[@]}"; do

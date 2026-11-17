@@ -231,7 +231,10 @@ def run_roles(config, log_dir, on_start=None, placement=None):
     for host, port in ports:
         wait_for_port(host, port)
     env = worker_environment(config)
-    with ExitStack() as stack, managed_processes() as processes:
+    worker_profile = os.environ.get("AFD_PROFILE", "0") == "1" and placement is not None
+    stop_signal = signal.SIGINT if worker_profile else signal.SIGTERM
+    stop_timeout = 120 if worker_profile else 15
+    with ExitStack() as stack, managed_processes(stop_signal, stop_timeout) as processes:
         commands = [profile_command(command, log_dir, placement) for command in commands]
         for command in commands:
             if placement is not None:
@@ -302,7 +305,8 @@ def serve_placed(config, config_path):
     with server_manifest(config, config_path, base_url=endpoint, connector_host=connector_host) as (log_dir, started):
         env = dict(os.environ)
         env.pop("CUDA_VISIBLE_DEVICES", None)
-        with ExitStack() as stack, managed_processes(signal.SIGINT, timeout=30) as processes:
+        stop_timeout = 120 if os.environ.get("AFD_PROFILE", "0") == "1" else 30
+        with ExitStack() as stack, managed_processes(signal.SIGINT, timeout=stop_timeout) as processes:
             for launch in launches:
                 log = stack.enter_context((log_dir / f"node-{launch['node']}.log").open("w"))
                 processes.append(subprocess.Popen(launch["argv"], env=env, cwd=ROOT,
