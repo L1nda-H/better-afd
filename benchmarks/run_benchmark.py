@@ -317,6 +317,12 @@ async def main_async(args):
         config["workloads"] = [w for w in config["workloads"] if w["name"] in args.workload]
         if {w["name"] for w in config["workloads"]} != set(args.workload):
             raise ValueError("Unknown --workload")
+    if args.request_rate:
+        selected_rates = set(args.request_rate)
+        config["request_rates"] = [rate for rate in config["request_rates"]
+                                   if float(rate) in selected_rates]
+        if {float(rate) for rate in config["request_rates"]} != selected_rates:
+            raise ValueError("Unknown --request-rate")
     if args.pilot:
         config.update(num_requests=min(5, config["num_requests"]),
                       warmup_requests=min(2, config["warmup_requests"]), repeats=1,
@@ -399,6 +405,8 @@ def main():
     parser.add_argument("--server-pid", type=int,
                         help="Wait for this local server's manifest before benchmarking")
     parser.add_argument("--workload", action="append", help="Select workload; may be repeated")
+    parser.add_argument("--request-rate", action="append", type=float,
+                        help="Select offered request rate; may be repeated")
     parser.add_argument("--pilot", action="store_true", help="First selected workload/rate, 5 requests, 1 repeat")
     parser.add_argument("--dry-run", action="store_true", help="Validate config and print case count; no network/model load")
     args = parser.parse_args()

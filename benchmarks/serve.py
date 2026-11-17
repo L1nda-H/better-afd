@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -110,6 +111,34 @@ def write_json(path, value):
     temp.replace(path)
 
 
+def profile_command(command, log_dir, placement=None):
+    """Wrap one role process with Nsight Systems and write trace metadata."""
+    if os.environ.get("AFD_PROFILE", "0") != "1" or placement is None:
+        return command
+    if not shutil.which("nsys"):
+        raise ValueError("AFD_PROFILE=1 requires nsys on every worker node")
+    base = os.environ.get("AFD_PROFILE_REPORT_PREFIX")
+    if not base:
+        raise ValueError("AFD_PROFILE=1 requires AFD_PROFILE_REPORT_PREFIX")
+    suffix = f"node{placement['node']}-{command['role']}" if placement else command["role"]
+    prefix = Path(f"{base}-{suffix}").resolve()
+    prefix.parent.mkdir(parents=True, exist_ok=True)
+    write_json(Path(str(prefix) + ".metadata.json"), {
+        "benchmark_results_dir": str(log_dir.parent.resolve()),
+        "capture_scope": "entire role process, including startup and warm-up",
+        "role": command["role"],
+        "node": placement["node"] if placement else None,
+        "hostname": socket.gethostname(),
+    })
+    profiled = dict(command)
+    profiled["profile_report_prefix"] = str(prefix)
+    profiled["argv"] = [
+        "nsys", "profile", "--trace=cuda,nvtx", "--sample=none", "--cpuctxsw=none",
+        "--trace-fork-before-exec=true", f"--output={prefix}", *command["argv"],
+    ]
+    return profiled
+
+
 @contextmanager
 def handle_signals():
     previous = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT)}
@@ -203,6 +232,7 @@ def run_roles(config, log_dir, on_start=None, placement=None):
         wait_for_port(host, port)
     env = worker_environment(config)
     with ExitStack() as stack, managed_processes() as processes:
+        commands = [profile_command(command, log_dir, placement) for command in commands]
         for command in commands:
             if placement is not None:
                 command.update(node=placement["node"], hostname=placement["hostname"])
@@ -262,9 +292,6 @@ def node_worker(config, node, connector_host):
 
 
 def serve_placed(config, config_path):
-    # A local nsys process cannot trace CUDA kernels in remote Slurm tasks.
-    if os.environ.get("AFD_PROFILE", "0") == "1":
-        raise ValueError("AFD_PROFILE=1 does not support remote placement; profile workers on their nodes")
     result = subprocess.run(["scontrol", "show", "hostnames", os.environ["SLURM_JOB_NODELIST"]],
                             check=True, capture_output=True, text=True)
     runtime, endpoint = resolve_placement(config, result.stdout.splitlines())
@@ -301,11 +328,15 @@ def main():
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--system", help="Entry of the config's systems: section to launch")
     parser.add_argument("--dry-run", action="store_true", help="Print commands without allocating GPUs or starting servers")
+    parser.add_argument("--profile-mode", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--node-worker", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--connector-host", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         config = load_config(args.config, args.system)
+        if args.profile_mode:
+            print("workers" if "placement" in config["system"] else "launcher")
+            return 0
         if args.dry_run:
             placements = [None]
             if "placement" in config["system"]:
