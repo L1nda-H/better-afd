@@ -120,12 +120,16 @@ def profile_command(command, log_dir, placement=None):
     base = os.environ.get("AFD_PROFILE_REPORT_PREFIX")
     if not base:
         raise ValueError("AFD_PROFILE=1 requires AFD_PROFILE_REPORT_PREFIX")
+    duration = int(os.environ.get("AFD_PROFILE_DURATION", "180"))
+    if duration <= 0:
+        raise ValueError("AFD_PROFILE_DURATION must be a positive number of seconds")
     suffix = f"node{placement['node']}-{command['role']}" if placement else command["role"]
     prefix = Path(f"{base}-{suffix}").resolve()
     prefix.parent.mkdir(parents=True, exist_ok=True)
     write_json(Path(str(prefix) + ".metadata.json"), {
         "benchmark_results_dir": str(log_dir.parent.resolve()),
-        "capture_scope": "entire role process, including startup and warm-up",
+        "capture_scope": f"first {duration} seconds of the role process",
+        "duration_s": duration,
         "role": command["role"],
         "node": placement["node"] if placement else None,
         "hostname": socket.gethostname(),
@@ -134,7 +138,8 @@ def profile_command(command, log_dir, placement=None):
     profiled["profile_report_prefix"] = str(prefix)
     profiled["argv"] = [
         "nsys", "profile", "--trace=cuda,nvtx", "--sample=none", "--cpuctxsw=none",
-        "--trace-fork-before-exec=true", f"--output={prefix}", *command["argv"],
+        "--trace-fork-before-exec=true", f"--duration={duration}", "--kill=2",
+        f"--output={prefix}", *command["argv"],
     ]
     return profiled
 
@@ -169,6 +174,13 @@ def monitor(processes, log_dir):
     while all(process.poll() is None for process in processes):
         time.sleep(.5)
     raise RuntimeError(f"A serving process exited; see {log_dir}")
+
+
+def wait_for_profile_reports(processes, log_dir):
+    """Wait for every fixed-duration profiler to finalize its report."""
+    returncodes = [process.wait() for process in processes]
+    if any(returncode != 0 for returncode in returncodes):
+        raise RuntimeError(f"A profiling process failed with {returncodes}; see {log_dir}")
 
 
 def visible_devices():
@@ -250,7 +262,10 @@ def run_roles(config, log_dir, on_start=None, placement=None):
         if on_start is not None:
             on_start(commands, [{"role": command["role"], "pid": process.pid}
                                 for command, process in zip(commands, processes)])
-        monitor(processes, log_dir)
+        if worker_profile:
+            wait_for_profile_reports(processes, log_dir)
+        else:
+            monitor(processes, log_dir)
 
 
 @contextmanager
@@ -314,7 +329,10 @@ def serve_placed(config, config_path):
             started(launches, [{"node": launch["node"], "pid": process.pid}
                                for launch, process in zip(launches, processes)])
             print(f"Target: {endpoint}", flush=True)
-            monitor(processes, log_dir)
+            if os.environ.get("AFD_PROFILE", "0") == "1":
+                wait_for_profile_reports(processes, log_dir)
+            else:
+                monitor(processes, log_dir)
 
 
 def serve(config, config_path):
