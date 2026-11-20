@@ -28,11 +28,11 @@ Runtime copies remain available for inspection after shutdown.
 With the serving environment active, preparation can also be inspected separately:
 
 ```bash
-python -m optimizations.prepare --config benchmarks/configs/dispatch_combine.yaml --check
-python -m optimizations.prepare --config benchmarks/configs/dispatch_combine.yaml
-python benchmarks/serve.py --config benchmarks/configs/dispatch_combine.yaml --dry-run
-bash scripts/server.sh benchmarks/configs/dispatch_combine.yaml
-bash scripts/client.sh benchmarks/configs/dispatch_combine.yaml
+python -m optimizations.prepare --config benchmarks/configs/dispatch_combine.yaml --system afd --check
+python -m optimizations.prepare --config benchmarks/configs/dispatch_combine.yaml --system afd
+python benchmarks/serve.py --config benchmarks/configs/dispatch_combine.yaml --system afd --dry-run
+bash scripts/server.sh benchmarks/configs/dispatch_combine.yaml --system afd
+bash scripts/client.sh benchmarks/configs/dispatch_combine.yaml --system afd
 ```
 
 The separate preparation command is optional: `serve.py` always prepares its own

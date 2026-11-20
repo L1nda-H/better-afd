@@ -1,0 +1,70 @@
+# Experimental BF16 connector. Activate with: source env.sh serve
+# Preview: python benchmarks/serve.py --config benchmarks/configs/dispatch_combine.yaml --system afd --dry-run
+# Launch: bash scripts/server.sh benchmarks/configs/dispatch_combine.yaml --system afd
+model: deepseek-ai/DeepSeek-V2-Lite
+precision: bf16
+seed: 42
+total_gpus: 4
+
+workloads:
+  - name: chat
+    input_len: 256
+    output_len: 256
+
+num_requests: 100
+warmup_requests: 5
+request_rates: [4, 16]
+repeats: 1
+streaming: true
+
+server:
+  model_path: ${MODEL_PATH}
+  host: 127.0.0.1
+  port: 8000
+  ffn_port: 8001
+
+  env:
+    VLLM_USE_V2_MODEL_RUNNER: "1"
+    VLLM_USE_FLASHINFER_SAMPLER: "0"
+    HF_HUB_OFFLINE: "1"
+    TRITON_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/triton
+    TORCHINDUCTOR_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/torchinductor
+    VLLM_CACHE_ROOT: /tmp/$USER-afd-$SLURM_JOB_ID/vllm
+
+  options:
+    max_model_len: 4096
+    gpu_memory_utilization: 0.85
+    enable_expert_parallel: true
+    enforce_eager: false
+    compilation_config:
+      cudagraph_mode: FULL_DECODE_ONLY
+    enable_dbo: false
+    enable_prefix_caching: false
+    api_server_count: 4
+
+systems:
+  afd:
+    system:
+      type: afd
+      optimizations: [dispatch_combine]
+      plugin_source: ${AFD_WORK}/deps/afd-plugin
+      attention_gpus: 1
+      ffn_gpus: 3
+      attention_data_parallel_size: 1
+      ffn_data_parallel_size: 3
+      connector_host: 127.0.0.1
+      connector_port: 6269
+    server:
+      options:
+        max_num_seqs: 64
+        max_num_batched_tokens: 4096
+      attention_options:
+        data_parallel_rpc_port: 29550
+      ffn_options:
+        data_parallel_rpc_port: 29560
+
+client:
+  output_dir: results/dispatch_combine
+  require_server_manifest: true
+  ready_timeout_s: 600
+  request_timeout_s: 600
