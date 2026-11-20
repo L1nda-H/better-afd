@@ -2,7 +2,7 @@
 """DeepSeek routing/shared MLP adaptation for pinned vLLM 0.30.
 
 Based on afd-plugin PR #518 (6c0685f54fe06d1dd145f087e354258901d390b2).
-Only the project connector's TP1 eager path is supported here.
+The project connector supports TP1 eager and FULL_DECODE_ONLY execution.
 """
 import torch
 from torch import nn
@@ -59,11 +59,12 @@ class RoutedDeepseekMoE(nn.Module):
         logits, _ = self.gate(hidden_states)
         weights, ids = self.router.select_experts(hidden_states, logits)
         weights = weights * self.routed_scaling_factor
-        if metadata.tokens_unpadded_lens:
-            # MRV2 stage sidecars contain a single stage-local extent.
-            real = metadata.tokens_unpadded_lens[0]
-            ids = ids.masked_fill(
-                (torch.arange(ids.shape[0], device=ids.device) >= real)[:, None], -1)
+        # A Python extent would freeze at capture time. The metadata provider
+        # updates this CUDA scalar before every capture/replay, including DP
+        # padding and idle producers.
+        real = metadata.connector.decode.real_tokens
+        ids = ids.masked_fill(
+            (torch.arange(ids.shape[0], device=ids.device) >= real)[:, None], -1)
         context = AFDTransferContext(AFDTransferMetadata.create_attention_metadata(
             layer_idx=self.layer_idx, stage_idx=stage, seq_len=hidden_states.shape[0]))
         metadata.connector.send_attn_output(hidden_states, context,

@@ -32,6 +32,20 @@ def apply(root):
                  '        from optimizations.dispatch_combine.integration import validate_runtime\n'
                  '        validate_runtime(vllm_config, afd_config)\n'
                  '    # DeepEP M2N:')
+    replace_once(root, "afd_plugin/v1/worker/ffn_worker.py",
+                 '            runner_cls = GPUFFNRoutedExpertsModelRunner\n',
+                 '            runner_cls = GPUFFNRoutedExpertsModelRunner\n'
+                 f'            if afd_config.connector == "{CONNECTOR}":\n'
+                 '                from optimizations.dispatch_combine.runner import NcclM2NFFNModelRunner\n'
+                 '                runner_cls = NcclM2NFFNModelRunner\n')
+    replace_once(root, "afd_plugin/v1/worker/attention_metadata.py",
+                 '        self.connector.control_plane.update_state_from_dp_metadata(payload)\n',
+                 f'        if self.connector.afd_config.connector == "{CONNECTOR}":\n'
+                 '            pending = self._afd_pending_metadata\n'
+                 '            if pending is None or not pending.tokens_unpadded_lens:\n'
+                 '                raise RuntimeError("M2N requires a real-token extent before dispatch")\n'
+                 '            self.connector.set_real_tokens(pending.tokens_unpadded_lens[0])\n'
+                 '        self.connector.control_plane.update_state_from_dp_metadata(payload)\n')
     model = "afd_plugin/model_executor/models/deepseek_v2.py"
     replace_once(root, model, 'from afd_plugin.config import (\n',
                  'from optimizations.dispatch_combine.model import RoutedDeepseekMoE\n\n'
@@ -66,16 +80,16 @@ def validate_runtime(config, afd):
     architectures = config.model_config.hf_config.architectures
     if not all(a.removeprefix("AFD") == "DeepseekV2ForCausalLM" for a in architectures):
         raise ValueError("dispatch_combine currently supports DeepseekV2ForCausalLM only")
-    if not config.model_config.enforce_eager or parallel.enable_dbo or parallel.use_ubatching:
-        raise ValueError("dispatch_combine requires eager execution and DBO/ubatching disabled")
+    if parallel.enable_dbo or parallel.use_ubatching:
+        raise ValueError("dispatch_combine requires DBO/ubatching disabled")
+    if not config.model_config.enforce_eager and config.compilation_config.cudagraph_mode.name != "FULL_DECODE_ONLY":
+        raise ValueError("dispatch_combine requires FULL_DECODE_ONLY when enforce_eager=false")
     if config.compilation_config.mode != 0:
         raise ValueError("dispatch_combine requires compilation_config.mode: 0")
     if parallel.tensor_parallel_size != 1 or not afd.compute_gate_on_attention:
         raise ValueError("dispatch_combine requires TP1 and Attention-side routing")
     if str(config.model_config.dtype) != "torch.bfloat16" or config.quant_config is not None:
         raise ValueError("dispatch_combine requires unquantized BF16")
-    if parallel.all2all_backend != "allgather_reducescatter":
-        raise ValueError("dispatch_combine requires idle allgather_reducescatter EP backend")
 
 
 def configure(config):
@@ -92,18 +106,31 @@ def configure(config):
     if options.get("compute_gate_on_attention", True) is not True:
         raise ValueError("dispatch_combine requires compute_gate_on_attention: true")
     options["compute_gate_on_attention"] = True
+    # CUDA graph capture does not require torch.compile. Keep host-side
+    # connector planning outside Dynamo; support compilation separately.
+    server.setdefault("options", {}).setdefault("compilation_config", {}).setdefault("mode", 0)
+    eager_modes = []
     for role in ("attention", "ffn"):
         dp = system.get(f"{role}_data_parallel_size", system.get("role_data_parallel_size", 1))
         if dp != system[f"{role}_gpus"]:
             raise ValueError(f"dispatch_combine requires {role}_data_parallel_size == {role}_gpus (TP1)")
-        effective = dict(server.get("options", {}), **server.get(f"{role}_options", {}))
-        if effective.get("enforce_eager") is not True or effective.get("enable_dbo", False):
-            raise ValueError("dispatch_combine requires enforce_eager: true and enable_dbo: false")
+        overrides = server.get(f"{role}_options", {})
+        if "compilation_config" in overrides:
+            overrides["compilation_config"].setdefault("mode", 0)
+        effective = dict(server.get("options", {}), **overrides)
+        eager = effective.get("enforce_eager", False)
+        if type(eager) is not bool:
+            raise ValueError("enforce_eager must be boolean")
+        eager_modes.append(eager)
+        if effective.get("enable_dbo", False):
+            raise ValueError("dispatch_combine requires enable_dbo: false")
+        if not eager and effective["compilation_config"].get("cudagraph_mode") != "FULL_DECODE_ONLY":
+            raise ValueError("dispatch_combine requires FULL_DECODE_ONLY when enforce_eager=false")
         if effective.get("use_ubatching", False) or effective.get("quantization"):
             raise ValueError("dispatch_combine does not support ubatching or quantization")
         if effective.get("compilation_config", {}).get("mode", 0) != 0:
             raise ValueError("dispatch_combine requires compilation_config.mode: 0")
         if effective.get("moe_backend", "auto") not in ("auto", "triton"):
             raise ValueError("dispatch_combine requires moe_backend: triton or auto")
-        if effective.get("all2all_backend", "allgather_reducescatter") != "allgather_reducescatter":
-            raise ValueError("dispatch_combine requires idle allgather_reducescatter EP backend")
+    if len(set(eager_modes)) != 1:
+        raise ValueError("Attention and FFN must use the same enforce_eager setting")

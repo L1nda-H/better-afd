@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Eager BF16 M:N transport over an independent NCCL union group.
+"""BF16 M:N transport with compact eager and fixed-shape decode paths.
 
 All ranks enter one count/header collective per MoE layer. Payloads travel
 only between roles, with activation deduplication per destination. The Gloo
@@ -11,6 +11,7 @@ from datetime import timedelta
 import torch
 import torch.distributed as dist
 from vllm.model_executor.layers.fused_moe.fused_moe import fused_experts
+from vllm.logger import init_logger
 
 from afd_plugin.connectors.base import AFDControlPlane, AFDRoutedExpertsConnector, ConnectorExtraInfo
 from afd_plugin.connectors.metadata import (
@@ -21,6 +22,7 @@ from afd_plugin.distributed import init_afd_process_group
 from optimizations.dispatch_combine.routing import (
     expand_assignments, pack_destination, reduce_rows, restore_partials,
 )
+from optimizations.dispatch_combine.graphs import DecodeTransport, FixedRows
 
 
 @dataclass(frozen=True)
@@ -48,10 +50,13 @@ class NcclM2NControlPlane(AFDControlPlane):
         self.connector = connector
 
     def update_state_from_dp_metadata(self, payload):
-        if payload.is_graph_capturing or payload.is_graph_replaying:
-            raise ValueError("dispatch_combine supports eager execution only")
         if set(payload.dp_metadata_list) != {0}:
             raise ValueError("dispatch_combine supports one stage; disable DBO/ubatching")
+        c = self.connector
+        if (payload.is_graph_capturing or payload.is_graph_replaying) and not c.graph_enabled:
+            raise ValueError("Graph control received by an eager-only dispatch_combine rank")
+        if c.graph_enabled:
+            c.decode.plan(payload)
 
     def send_dp_metadata_list(self, payload):
         c = self.connector
@@ -91,6 +96,12 @@ class NcclM2NAFDConnector(AFDRoutedExpertsConnector):
         self.capacity = vllm_config.scheduler_config.max_num_batched_tokens
         self.slot_maps = {}
         self.source_capacities = []
+        self.graph_enabled = not vllm_config.model_config.enforce_eager
+        self.decode = DecodeTransport(self)
+        self.logger = init_logger(__name__)
+
+    def set_real_tokens(self, count):
+        self.decode.real_tokens.fill_(count)
 
     @property
     def is_initialized(self):
@@ -105,8 +116,10 @@ class NcclM2NAFDConnector(AFDRoutedExpertsConnector):
         errors = []
         if config.model_config.dtype != torch.bfloat16 or config.quant_config is not None:
             errors.append("requires unquantized BF16")
-        if not config.model_config.enforce_eager or parallel.enable_dbo or parallel.use_ubatching:
-            errors.append("requires eager execution with DBO/ubatching disabled")
+        if parallel.enable_dbo or parallel.use_ubatching:
+            errors.append("requires DBO/ubatching disabled")
+        if self.graph_enabled and config.compilation_config.cudagraph_mode.name != "FULL_DECODE_ONLY":
+            errors.append("requires FULL_DECODE_ONLY when enforce_eager=false")
         if parallel.tensor_parallel_size != 1 or not self.afd_config.compute_gate_on_attention:
             errors.append("requires TP1 and compute_gate_on_attention=true")
         if parallel.enable_eplb or not parallel.enable_expert_parallel:
@@ -126,20 +139,23 @@ class NcclM2NAFDConnector(AFDRoutedExpertsConnector):
         timeout = timedelta(seconds=self.afd_config.afd_process_group_timeout_s)
         rendezvous = f"tcp://{self.afd_config.host}:{self.afd_config.port}"
         try:
+            self.logger.info("M2N rank %d/%d (%s): control handshake",
+                             self.world_rank, self.world_size, self.afd_config.role)
             self.control_group = init_afd_process_group(
                 backend="gloo", init_method=rendezvous, world_size=self.world_size,
                 rank=self.world_rank, group_name="project_nccl_m2n_control", timeout=timeout)
             infos = [None] * self.world_size
             info = dict(protocol=1, rank=self.world_rank, is_ffn=self.is_ffn,
                         layers=self.layers, hidden=self.hidden_size, experts=self.num_experts,
-                        top_k=self.top_k, capacity=self.capacity, ownership=ownership, errors=errors)
+                        top_k=self.top_k, capacity=self.capacity, ownership=ownership,
+                        graph_enabled=self.graph_enabled, errors=errors)
             dist.all_gather_object(infos, info, group=self.control_group)
             for rank, item in enumerate(infos):
                 if item["errors"]:
                     raise ValueError(f"M2N rank {rank}: {item['errors']}")
                 if item["rank"] != rank or item["is_ffn"] != (rank < self.ffn_size):
                     raise ValueError("M2N rank/role mismatch")
-                for key in ("protocol", "layers", "hidden", "experts", "top_k"):
+                for key in ("protocol", "layers", "hidden", "experts", "top_k", "graph_enabled"):
                     if item[key] != info[key]:
                         raise ValueError(f"M2N ranks disagree on {key}")
             for layer in self.layers:
@@ -163,7 +179,11 @@ class NcclM2NAFDConnector(AFDRoutedExpertsConnector):
             # Initialize all NCCL peers before the first sparse P2P operation.
             ready = torch.zeros(1, device=self.device)
             dist.all_reduce(ready, group=self.data_group)
+            if self.graph_enabled:
+                self.logger.info("M2N rank %d: initializing decode NCCL communicator", self.world_rank)
+                self.decode.initialize()
             self._initialized = True
+            self.logger.info("M2N rank %d: connector ready", self.world_rank)
         except BaseException:
             self.close()
             raise
@@ -184,9 +204,9 @@ class NcclM2NAFDConnector(AFDRoutedExpertsConnector):
         return [row[3] for row in values]
 
     def _exchange(self, sends, receives):
-        ops = [dist.P2POp(dist.irecv, tensor, peer, self.data_group)
+        ops = [dist.P2POp(dist.irecv, tensor, group=self.data_group, group_peer=peer)
                for peer, tensors in receives for tensor in tensors]
-        ops += [dist.P2POp(dist.isend, tensor, peer, self.data_group)
+        ops += [dist.P2POp(dist.isend, tensor, group=self.data_group, group_peer=peer)
                 for peer, tensors in sends for tensor in tensors]
         if ops:
             # Work.wait orders the caller's CUDA stream after communication.
@@ -201,6 +221,9 @@ class NcclM2NAFDConnector(AFDRoutedExpertsConnector):
             raise ValueError("M2N hidden-state shape/dtype mismatch")
         if topk_ids.shape != (hidden_states.shape[0], self.top_k) or topk_weights.shape != topk_ids.shape:
             raise ValueError("M2N top-k shape mismatch")
+        if self.decode.active:
+            self.decode.send_attention(hidden_states, topk_ids, topk_weights, context)
+            return
         if bool(((topk_ids < -1) | (topk_ids >= self.num_experts)).any()):
             raise ValueError("M2N routing contains invalid expert IDs")
         layer = context.metadata.layer_idx
@@ -216,6 +239,10 @@ class NcclM2NAFDConnector(AFDRoutedExpertsConnector):
     def recv_attn_output(self, ubatch_idx=0, **kwargs):
         if not self.is_ffn:
             raise ValueError("M2N receive requires FFN role")
+        if self.decode.active:
+            if ubatch_idx != 0:
+                raise ValueError("Decode transport supports stage 0 only")
+            return self.decode.receive_attention()
         layer = self.layers[self.sequence % len(self.layers)]
         counts = self._round([0] * self.world_size, layer, ubatch_idx)[self.ffn_size:]
         buffers = []
@@ -240,6 +267,8 @@ class NcclM2NAFDConnector(AFDRoutedExpertsConnector):
 
     def run_experts(self, payload, weights):
         state = payload.context.states
+        if isinstance(state, FixedRows):
+            return self.decode.execute(payload, weights)
         if not self.is_ffn or state is not self.pending:
             raise RuntimeError("M2N expert payload does not belong to current round")
         if payload.hidden_states.shape[0] == 0:
@@ -252,6 +281,9 @@ class NcclM2NAFDConnector(AFDRoutedExpertsConnector):
 
     def send_ffn_output(self, ffn_output, context, **kwargs):
         state = context.states
+        if isinstance(state, FixedRows):
+            self.decode.send_ffn(ffn_output, context)
+            return
         if not self.is_ffn or state is not self.pending or state.sequence != self.sequence:
             raise RuntimeError("M2N return does not belong to current round")
         partials = reduce_rows(ffn_output, state.wire_rows, state.num_wire_rows)
@@ -262,6 +294,10 @@ class NcclM2NAFDConnector(AFDRoutedExpertsConnector):
         self.sequence += 1
 
     def recv_ffn_output(self, ref_tensor, ubatch_idx=0, **kwargs):
+        if self.decode.active:
+            if self.is_ffn or ubatch_idx != 0:
+                raise ValueError("Decode combine requires Attention stage 0")
+            return self.decode.receive_ffn(ref_tensor)
         if self.is_ffn or self.pending is None or ubatch_idx != 0:
             raise RuntimeError("M2N combine requires a pending Attention round")
         packs = self.pending
@@ -278,6 +314,7 @@ class NcclM2NAFDConnector(AFDRoutedExpertsConnector):
 
     def close(self):
         self._initialized = False
+        self.decode.close()
         for name in ("data_group", "control_group"):
             group = getattr(self, name)
             if group is not None:
