@@ -1,0 +1,21 @@
+"""CPU-only selection of project-owned optimizations."""
+import importlib
+
+
+def selected(config):
+    names = config["system"].get("optimizations", [])
+    if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
+        raise ValueError("system.optimizations must be a list of optimization names")
+    if len(names) != len(set(names)):
+        raise ValueError("system.optimizations contains duplicates")
+    unknown = set(names) - {"dispatch_combine"}
+    if unknown:
+        raise ValueError(f"Unknown optimizations: {sorted(unknown)}")
+    return names
+
+
+def configure(config):
+    for name in selected(config):
+        importlib.import_module(f"optimizations.{name}.integration").configure(config)
+    if not selected(config) and config["system"].get("connector") == "NcclM2NAFDConnector":
+        raise ValueError("NcclM2NAFDConnector requires optimizations: [dispatch_combine]")
