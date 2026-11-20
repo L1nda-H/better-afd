@@ -1,4 +1,5 @@
 __pycache__/
+.optimization-runtime/
 *.py[cod]
 # Run outputs; the empty folder is kept so Slurm can write its log there.
 /results/*
