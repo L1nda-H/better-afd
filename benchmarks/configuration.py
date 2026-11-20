@@ -7,10 +7,13 @@ import os
 from pathlib import Path
 import re
 import socket
+import sys
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 DEFAULT_CONFIG = ROOT / "benchmarks/configs/baseline.yaml"
 
 
@@ -21,7 +24,7 @@ def fingerprint(value):
 def experiment_name(config):
     """Shared output group for server artifacts and client measurements."""
     system = {key: value for key, value in config["system"].items()
-              if key not in ("connector_host", "connector_port")}
+              if key not in ("connector_host", "connector_port", "plugin_source")}
     # model_path is where this user's checkpoint copy lives (their $PSCRATCH),
     # not a benchmark setting; leaving it out gives every teammate the same
     # folder name for the same system, so shared results line up.
@@ -34,7 +37,9 @@ def experiment_name(config):
     if afd:
         name = f"afd_a{system['attention_gpus']}_f{system['ffn_gpus']}"
         dp = system.get("role_data_parallel_size", 1)
-        if dp > 1:
+        if any(f"{role}_data_parallel_size" in system for role in ("attention", "ffn")):
+            name += f"_adp{system.get('attention_data_parallel_size', dp)}_fdp{system.get('ffn_data_parallel_size', dp)}"
+        elif dp > 1:
             name += f"_dp{dp}"
     else:
         # Name by full layout so DP4/TP1 and DP1/TP4 runs never share a folder.
@@ -154,6 +159,8 @@ def load_config(path, system=None):
         raise ValueError("system.type must be afd or colocated")
     if "launch_script" in system:
         raise ValueError("Remove legacy system.launch_script; scripts/server.sh now reads this YAML")
+    from optimizations.registry import configure
+    configure(config)
     if system["type"] == "afd":
         counts = [system.get("attention_gpus"), system.get("ffn_gpus")]
         if any(type(count) is not int or count < 1 for count in counts) or sum(counts) != config["total_gpus"]:
@@ -165,9 +172,10 @@ def load_config(path, system=None):
         reserved = {"role", "connector", "host", "port", "num_attention_ranks", "num_ffn_ranks"}
         if not isinstance(system["connector_options"], dict) or reserved.intersection(system["connector_options"]):
             raise ValueError("connector_options must be a mapping and cannot override generated AFD fields")
-        role_dp = system.get("role_data_parallel_size", 1)
-        if type(role_dp) is not int or role_dp < 1 or any(count % role_dp for count in counts):
-            raise ValueError("role_data_parallel_size must evenly divide attention_gpus and ffn_gpus")
+        for role in ("attention", "ffn"):
+            role_dp = system.get(f"{role}_data_parallel_size", system.get("role_data_parallel_size", 1))
+            if type(role_dp) is not int or role_dp < 1 or system[f"{role}_gpus"] % role_dp:
+                raise ValueError(f"{role} data_parallel_size must evenly divide {role}_gpus")
     else:
         dp = system.get("data_parallel_size", 1)
         if type(dp) is not int or dp < 1 or config["total_gpus"] % dp:
@@ -255,6 +263,10 @@ def load_config(path, system=None):
         client.setdefault(key, default)
         if type(client[key]) not in (int, float) or not math.isfinite(client[key]) or client[key] <= 0:
             raise ValueError(f"client.{key} must be positive and finite")
+    from optimizations.prepare import describe
+    optimization = describe(config)
+    if optimization is not None:
+        system["optimization_digest"] = optimization["digest"]
     return config
 
 
@@ -271,6 +283,7 @@ def base_url(config, state=None):
 
 def server_fingerprint(config):
     fields = {key: config[key] for key in ("model", "precision", "seed", "total_gpus", "system", "server")}
+    fields["system"] = {k: v for k, v in fields["system"].items() if k != "plugin_source"}
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
 
 

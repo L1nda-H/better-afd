@@ -17,6 +17,7 @@ import time
 import yaml
 
 from configuration import DEFAULT_CONFIG, ROOT, load_config, server_fingerprint, server_state_path
+from optimizations.prepare import prepare
 
 
 def option_args(options):
@@ -51,6 +52,8 @@ def build_commands(config, devices, placement=None):
         roles = [entry for entry in roles if entry[1]]
     commands = []
     for role, role_devices, port in roles:
+        if role != "colocated":
+            dp = system.get(f"{role}_data_parallel_size", system.get("role_data_parallel_size", 1))
         args = common + ["--data-parallel-size", str(dp),
                          "--tensor-parallel-size", str(len(role_devices) // dp), "--port", str(port)]
         options = dict(server["options"])
@@ -232,7 +235,7 @@ def worker_environment(config):
     return env
 
 
-def run_roles(config, log_dir, on_start=None, placement=None):
+def run_roles(config, log_dir, on_start=None, placement=None, optimization=None):
     """Shared local/remote pipeline: map GPUs, probe, launch, monitor, clean up."""
     commands = build_commands(config, visible_devices(), placement)
     server, system = config["server"], config["system"]
@@ -243,6 +246,8 @@ def run_roles(config, log_dir, on_start=None, placement=None):
     for host, port in ports:
         wait_for_port(host, port)
     env = worker_environment(config)
+    if optimization is not None:
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [optimization["runtime"], env.get("PYTHONPATH")]))
     worker_profile = os.environ.get("AFD_PROFILE", "0") == "1" and placement is not None
     stop_signal = signal.SIGINT if worker_profile else signal.SIGTERM
     stop_timeout = 120 if worker_profile else 15
@@ -341,8 +346,15 @@ def serve(config, config_path):
     if "placement" in config["system"]:
         serve_placed(config, config_path)
     else:
-        with server_manifest(config, config_path) as (log_dir, started):
-            run_roles(config, log_dir, started)
+        optimization = prepare(config)
+        if optimization is not None:
+            if optimization["digest"] != config["system"]["optimization_digest"]:
+                raise ValueError("Optimization changed after config resolution; retry launch")
+            print(f"Prepared optimizations: {optimization['runtime']}", flush=True)
+        with server_manifest(config, config_path, optimization=optimization) as (log_dir, started):
+            if optimization is not None:
+                write_json(log_dir / "optimization.json", optimization)
+            run_roles(config, log_dir, started, optimization=optimization)
 
 
 def main():
@@ -360,6 +372,9 @@ def main():
             print("workers" if "placement" in config["system"] else "launcher")
             return 0
         if args.dry_run:
+            if config["system"].get("optimizations"):
+                print(f"Optimizations: {config['system']['optimizations']} "
+                      f"({config['system']['optimization_digest'][:16]}); runtime copy prepared at launch")
             placements = [None]
             if "placement" in config["system"]:
                 nodes = max(entry["node"] for entry in config["system"]["placement"]) + 1
