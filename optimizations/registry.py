@@ -17,5 +17,5 @@ def selected(config):
 def configure(config):
     for name in selected(config):
         importlib.import_module(f"optimizations.{name}.integration").configure(config)
-    if not selected(config) and config["system"].get("connector") == "NcclM2NAFDConnector":
-        raise ValueError("NcclM2NAFDConnector requires optimizations: [dispatch_combine]")
+    if not selected(config) and config["system"].get("connector") == "GpuM2NAFDConnector":
+        raise ValueError("GpuM2NAFDConnector requires optimizations: [dispatch_combine]")

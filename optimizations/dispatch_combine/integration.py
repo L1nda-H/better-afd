@@ -36,8 +36,8 @@ def apply(root):
                  '            runner_cls = GPUFFNRoutedExpertsModelRunner\n',
                  '            runner_cls = GPUFFNRoutedExpertsModelRunner\n'
                  f'            if afd_config.connector == "{CONNECTOR}":\n'
-                 '                from optimizations.dispatch_combine.runner import NcclM2NFFNModelRunner\n'
-                 '                runner_cls = NcclM2NFFNModelRunner\n')
+                 '                from optimizations.dispatch_combine.runner import GpuM2NFFNModelRunner\n'
+                 '                runner_cls = GpuM2NFFNModelRunner\n')
     replace_once(root, "afd_plugin/v1/worker/attention_metadata.py",
                  '        self.connector.control_plane.update_state_from_dp_metadata(payload)\n',
                  f'        if self.connector.afd_config.connector == "{CONNECTOR}":\n'

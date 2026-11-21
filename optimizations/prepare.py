@@ -46,7 +46,8 @@ def describe(config):
         module = importlib.import_module(f"optimizations.{name}")
         if module.BASE_COMMIT != commit:
             raise ValueError(f"{name} requires plugin {module.BASE_COMMIT}, found {commit}")
-    files = sorted((ROOT / "optimizations").rglob("*.py"))
+    files = sorted(p for p in (ROOT / "optimizations").rglob("*")
+                   if p.is_file() and p.suffix in {".py", ".cu"})
     hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
     identity = dict(base_commit=commit, optimizations=names, source_hashes=hashes)
     digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()

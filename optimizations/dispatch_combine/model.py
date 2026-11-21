@@ -62,7 +62,7 @@ class RoutedDeepseekMoE(nn.Module):
         # A Python extent would freeze at capture time. The metadata provider
         # updates this CUDA scalar before every capture/replay, including DP
         # padding and idle producers.
-        real = metadata.connector.decode.real_tokens
+        real = metadata.connector.real_tokens
         ids = ids.masked_fill(
             (torch.arange(ids.shape[0], device=ids.device) >= real)[:, None], -1)
         context = AFDTransferContext(AFDTransferMetadata.create_attention_metadata(

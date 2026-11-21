@@ -3,7 +3,7 @@
 from afd_plugin.v1.worker.ffn_routed_experts_model_runner import GPUFFNRoutedExpertsModelRunner
 
 
-class NcclM2NFFNModelRunner(GPUFFNRoutedExpertsModelRunner):
+class GpuM2NFFNModelRunner(GPUFFNRoutedExpertsModelRunner):
     # The pinned parent returns directly on replay without updating connector
     # state. Select fixed decode buffers here, outside the replayed graph.
     def execute_model(
