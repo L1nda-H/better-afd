@@ -162,9 +162,9 @@ class IpcTransport:
             self.combined = torch.empty((c.capacity, c.hidden_size), dtype=torch.float32, device=c.device)
             if c.is_ffn:
                 n = sum(c.source_capacities)
-                self.hidden = torch.empty((n*c.top_k, c.hidden_size), dtype=torch.bfloat16, device=c.device)
-                self.ids = torch.empty((n*c.top_k, 1), dtype=torch.int32, device=c.device)
-                self.weights = torch.empty((n*c.top_k, 1), dtype=torch.float32, device=c.device)
+                self.hidden = torch.empty((n, c.hidden_size), dtype=torch.bfloat16, device=c.device)
+                self.ids = torch.empty((n, c.top_k), dtype=torch.int32, device=c.device)
+                self.weights = torch.empty((n, c.top_k), dtype=torch.float32, device=c.device)
                 self.rows = torch.empty(n, dtype=torch.int64, device=c.device)
                 self.counts = torch.zeros(c.attn_size, dtype=torch.int64, device=c.device)
                 self.identity = {}  # allocated once per distinct local expert count
@@ -236,7 +236,7 @@ class IpcTransport:
                       self.capacity, c.hidden_size, c.top_k)
             offset += bound
         self.ack()
-        n = offset*c.top_k
+        n = offset
         state = IpcRows(self.ids[:n], self.weights[:n])
         self.pending = state
         return AFDA2FTransferPayload(self.hidden[:n], AFDTransferContext(
@@ -258,11 +258,10 @@ class IpcTransport:
         c = self.c
         if context.states is not self.pending:
             raise RuntimeError("CUDA IPC return belongs to another round")
-        partials = output.view(sum(self.bounds), c.top_k, c.hidden_size).float().sum(1).to(torch.bfloat16)
         self.begin()
         offset = 0
         for i, bound in enumerate(self.bounds):
-            self.call("return", partials, self.rows, self.counts, i, offset,
+            self.call("return", output, self.rows, self.counts, i, offset,
                       self.mappings[c.ffn_size+i], c.world_rank, bound,
                       self.capacity, c.hidden_size, c.top_k)
             offset += bound

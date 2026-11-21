@@ -113,9 +113,9 @@ __global__ void unpack_kernel(U pool, U peer, U offset, U bound, U peer_index,
             weights[(offset+row)*l.k+j] = valid ? reinterpret_cast<float*>(box+l.weights)[row*l.k+j] : 0.f;
         }
     }
-    for (U j=threadIdx.x; j<l.k*l.h; j+=blockDim.x)
-        hidden[(offset+row)*l.k*l.h+j] = valid ?
-            reinterpret_cast<B*>(box+l.hidden)[row*l.h+j%l.h] : __float2bfloat16(0.f);
+    for (U j=threadIdx.x; j<l.h; j+=blockDim.x)
+        hidden[(offset+row)*l.h+j] = valid ?
+            reinterpret_cast<B*>(box+l.hidden)[row*l.h+j] : __float2bfloat16(0.f);
 }
 
 __global__ void return_kernel(const B* partials, const int64_t* rows,
