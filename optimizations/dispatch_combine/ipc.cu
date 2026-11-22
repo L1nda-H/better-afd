@@ -61,6 +61,22 @@ __global__ void ack_kernel(U pool, U* epochs, const int64_t* peers, U stride) {
     Atomic(header[1]).store(epochs[peer], cuda::memory_order_release);
 }
 
+__device__ __forceinline__ void copy_peer_row(B* dst, const B* src, U n) {
+    if ((reinterpret_cast<uintptr_t>(dst) | reinterpret_cast<uintptr_t>(src))
+            % alignof(uint4) == 0) {
+        U vectors = n / (sizeof(uint4) / sizeof(B));
+        auto* dst4 = reinterpret_cast<uint4*>(dst);
+        const auto* src4 = reinterpret_cast<const uint4*>(src);
+        for (U j=threadIdx.x; j<vectors; j+=blockDim.x)
+            dst4[j] = src4[j];
+        for (U j=vectors*(sizeof(uint4)/sizeof(B))+threadIdx.x; j<n; j+=blockDim.x)
+            dst[j] = src[j];
+    } else {
+        for (U j=threadIdx.x; j<n; j+=blockDim.x)
+            dst[j] = src[j];
+    }
+}
+
 __global__ void pack_kernel(const B* hidden, const int64_t* ids,
                             const float* weights, const int64_t* map,
                             U experts, U remote, U rank, Layout l) {
@@ -90,8 +106,8 @@ __global__ void pack_kernel(const B* hidden, const int64_t* ids,
     }
     __syncthreads();
     if (!used) return;
-    for (U j=threadIdx.x; j<l.h; j+=blockDim.x)
-        reinterpret_cast<B*>(box+l.hidden)[row*l.h+j] = hidden[token*l.h+j];
+    copy_peer_row(reinterpret_cast<B*>(box+l.hidden) + row*l.h,
+                  hidden + token*l.h, l.h);
     // Every writer flushes its peer stores before this kernel completes. The
     // following publication kernel releases the epoch only after all CTAs end.
     __threadfence_system();
@@ -129,8 +145,8 @@ __global__ void return_kernel(const B* partials, const int64_t* rows,
         reinterpret_cast<int*>(box+l.rows)[row] = rows[offset+row];
         if (row == 0) reinterpret_cast<U*>(box)[2] = count;
     }
-    for (U j=threadIdx.x; j<l.h; j+=blockDim.x)
-        reinterpret_cast<B*>(box+l.hidden)[row*l.h+j] = partials[(offset+row)*l.h+j];
+    copy_peer_row(reinterpret_cast<B*>(box+l.hidden) + row*l.h,
+                  partials + (offset+row)*l.h, l.h);
     __threadfence_system();
 }
 __global__ void combine_kernel(U pool, U peer, U bound, float* output, Layout l) {
