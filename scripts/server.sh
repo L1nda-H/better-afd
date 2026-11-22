@@ -24,28 +24,47 @@ REPORT="$(cd -- "$(dirname -- "$REPORT")" && pwd)/$(basename -- "$REPORT")"
 export AFD_PROFILE_REPORT_PREFIX="$REPORT"
 echo "Nsight report prefix: $REPORT"
 
-# Keep this shell alive after Ctrl-C so it can export the finalized report.
-# The foreground profiler and serving process tree also receive Ctrl-C.
+# Preserve the existing single-node capture. For explicit multinode placement,
+# serve.py instead wraps each remote role process with nsys on its worker node.
+PROFILE_MODE=$(AFD_PROFILE=0 python3 "$REPO_ROOT/benchmarks/serve.py" \
+  --config "$CONFIG" "$@" --profile-mode)
 trap ':' INT
 STATUS=0
-if nsys profile --trace=cuda,nvtx --sample=none --cpuctxsw=none \
-    --trace-fork-before-exec=true --output="$REPORT" \
-    python3 "$REPO_ROOT/benchmarks/serve.py" --config "$CONFIG" "$@"; then
+if [[ "$PROFILE_MODE" == workers ]]; then
+  PROFILE_COMMAND=(python3 "$REPO_ROOT/benchmarks/serve.py" --config "$CONFIG" "$@")
+elif [[ "$PROFILE_MODE" == launcher ]]; then
+  PROFILE_COMMAND=(nsys profile --trace=cuda,nvtx --sample=none --cpuctxsw=none
+    --trace-fork-before-exec=true --output="$REPORT"
+    python3 "$REPO_ROOT/benchmarks/serve.py" --config "$CONFIG" "$@")
+else
+  echo "Unknown profiling mode: $PROFILE_MODE" >&2
+  exit 2
+fi
+if "${PROFILE_COMMAND[@]}"; then
   STATUS=0
 else
   STATUS=$?
 fi
 trap - INT
 
-if [[ -f "$REPORT.nsys-rep" ]]; then
-  if nsys export --type=sqlite --output="$REPORT.sqlite" "$REPORT.nsys-rep"; then
-    echo "CCL-Bench SQLite export: $REPORT.sqlite"
-  else
-    echo "SQLite export failed; raw report retained at $REPORT.nsys-rep" >&2
-    if [[ "$STATUS" == 0 ]]; then STATUS=1; fi
-  fi
-else
-  echo "No Nsight report produced at $REPORT.nsys-rep; skipping export." >&2
+shopt -s nullglob
+REPORTS=()
+[[ -f "$REPORT.nsys-rep" ]] && REPORTS+=("$REPORT.nsys-rep")
+for ROLE_REPORT in "$REPORT"-*.nsys-rep; do
+  REPORTS+=("$ROLE_REPORT")
+done
+if [[ ${#REPORTS[@]} -eq 0 ]]; then
+  echo "No Nsight reports produced for prefix $REPORT" >&2
   if [[ "$STATUS" == 0 ]]; then STATUS=1; fi
+else
+  for ROLE_REPORT in "${REPORTS[@]}"; do
+    SQLITE="${ROLE_REPORT%.nsys-rep}.sqlite"
+    if nsys export --type=sqlite --output="$SQLITE" "$ROLE_REPORT"; then
+      echo "CCL-Bench SQLite export: $SQLITE"
+    else
+      echo "SQLite export failed; raw report retained at $ROLE_REPORT" >&2
+      if [[ "$STATUS" == 0 ]]; then STATUS=1; fi
+    fi
+  done
 fi
 exit "$STATUS"
