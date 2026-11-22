@@ -29,29 +29,21 @@ workloads:
     input_len: 128
     output_len: 512
 
-# Counts apply separately to each workload, request rate, and repeat.
-# 2000 requests gives at least 60 s of arrivals up to 32 req/s and 15 s at the
-# top rate, where saturated runs are dominated by draining the queue anyway.
 num_requests: 2000
-# Warm-up requests run one at a time before every case and are not measured.
 warmup_requests: 5
-# Offered requests per second, from near-idle to past saturation. Raising
-# repeats later runs only the new repeats; completed cases are skipped.
 request_rates: [4, 8, 16, 32, 48, 64, 96, 128]
 repeats: 1
 streaming: true
 
 server:
-  # env.sh sets MODEL_PATH to the downloaded checkpoint on scratch.
   model_path: ${MODEL_PATH}
   host: 127.0.0.1
-  port: 8000       # Client sends requests here (Attention role for AFD).
-  ffn_port: 8001   # AFD FFN role's HTTP listener; the client does not target it.
+  port: 8000
+  ffn_port: 8001
   env:
     VLLM_USE_V2_MODEL_RUNNER: "1"
     VLLM_USE_FLASHINFER_SAMPLER: "0"
     HF_HUB_OFFLINE: "1"
-    # Compile caches on $HOME or $PSCRATCH cause file-locking errors.
     TRITON_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/triton
     TORCHINDUCTOR_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/torchinductor
     VLLM_CACHE_ROOT: /tmp/$USER-afd-$SLURM_JOB_ID/vllm

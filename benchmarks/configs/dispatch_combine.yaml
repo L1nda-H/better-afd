@@ -7,13 +7,13 @@ seed: 42
 total_gpus: 4
 
 workloads:
-  - name: chat
-    input_len: 256
-    output_len: 256
+  - name: decode_heavy
+    input_len: 128
+    output_len: 512
 
-num_requests: 100
+num_requests: 2000
 warmup_requests: 5
-request_rates: [4, 16]
+request_rates: [64, 96, 128]
 repeats: 1
 streaming: true
 
@@ -48,16 +48,17 @@ systems:
       type: afd
       optimizations: [dispatch_combine]
       plugin_source: ${AFD_WORK}/deps/afd-plugin
-      attention_gpus: 1
-      ffn_gpus: 3
-      attention_data_parallel_size: 1
-      ffn_data_parallel_size: 3
+      attention_gpus: 2
+      ffn_gpus: 2
+      attention_data_parallel_size: 2
+      ffn_data_parallel_size: 2
       connector_host: 127.0.0.1
       connector_port: 6269
     server:
       options:
-        max_num_seqs: 64
+        max_num_seqs: 512
         max_num_batched_tokens: 4096
+        max_cudagraph_capture_size: 512
       attention_options:
         data_parallel_rpc_port: 29550
       ffn_options:
