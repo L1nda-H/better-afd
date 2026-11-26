@@ -4,5 +4,8 @@ __pycache__/
 # Run outputs; the empty folder is kept so Slurm can write its log there.
 /results/*
 !/results/.gitkeep
+# Kernel-tuning figures; regenerate from the committed CSVs with kernels/*/plot_*.py.
+/kernels/*/results/*.png
+/kernels/*/results/*.pdf
 # Raw run data from before the Nov 7 cleanup (3.3 GB); kept on disk, not in git.
 /archive/results-through-*/
