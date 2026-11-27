@@ -49,3 +49,5 @@ are applied in YAML order to the same fresh copy.
 Overlays can stack: `dc_mailbox` (after `dispatch_combine`) re-registers the
 same connector name with a double-buffered, unpack-free transport; see
 [dc_mailbox/README.md](dc_mailbox/README.md).
+`dc_fused_kernels` (after `dc_mailbox`) replaces the Attention-side pack and
+combine with fused kernels; see [dc_fused_kernels/README.md](dc_fused_kernels/README.md).
