@@ -51,3 +51,8 @@ same connector name with a double-buffered, unpack-free transport; see
 [dc_mailbox/README.md](dc_mailbox/README.md).
 `dc_fused_kernels` (after `dc_mailbox`) replaces the Attention-side pack and
 combine with fused kernels; see [dc_fused_kernels/README.md](dc_fused_kernels/README.md).
+
+`expert_batching` (after `dispatch_combine`) replaces the FFN-side transport
+with configurable expert waves (wait time, token/queue triggers); it is an
+alternative to `dc_mailbox`/`dc_fused_kernels`, not stackable with them. See
+[expert_batching/README.md](expert_batching/README.md).

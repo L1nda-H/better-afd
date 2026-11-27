@@ -195,6 +195,7 @@ different code versions never mix.
 | `mla_splits` | Batch-aware MLA decode split count (from `kernels/mla_decode_splits/`) | `kernel_tuning.yaml` |
 | Tuned fused-MoE tiles | `VLLM_TUNED_CONFIG_FOLDER` → `kernels/fused_moe_tuning/configs` (an env setting, not an optimization module) | `kernel_tuning.yaml` |
 | `dc_mailbox` + `dc_fused_kernels` | Double-buffered mailbox transport plus fused Attention-side pack/combine kernels, on top of `dispatch_combine`; always used together | `dc_overlays.yaml` |
+| `expert_batching` | FFN runs routed experts in waves with tunable wait time and token/queue triggers, on top of `dispatch_combine` (not stackable with `dc_mailbox`) | `expert_batching.yaml` |
 
 Sweeps run on top of the baseline, each with its own config and batch script.
 Data goes to a matching folder under the shared `runs/`:
