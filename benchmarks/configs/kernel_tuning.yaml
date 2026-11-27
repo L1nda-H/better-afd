@@ -1,0 +1,159 @@
+# End-to-end effect of the two kernel tunings (kernels/), colocated vs AFD.
+#
+# Four kernel variants per system, everything else identical:
+#   <sys>         vLLM defaults (untuned fused-MoE tiles, 8 MLA decode splits)
+#   <sys>_moe     tuned fused-MoE tiles: VLLM_TUNED_CONFIG_FOLDER ->
+#                 kernels/fused_moe_tuning/configs (E=16 colocated, E=32 AFD)
+#   <sys>_splits  batch-aware MLA decode split count: optimizations/mla_splits
+#   <sys>_both    both
+# Systems: colocated DP4 (baseline.yaml) and AFD 2A/2F with dispatch_combine
+# (ffn_split.yaml a2_f2, the best AFD split). Both tunings apply to both
+# systems, so the comparison stays fair.
+#
+#   sbatch scripts/run_kernel_ablation.sh
+#   python3 benchmarks/serve.py --config benchmarks/configs/kernel_tuning.yaml --system afd_both --dry-run
+model: deepseek-ai/DeepSeek-V2-Lite
+precision: bf16
+seed: 42
+total_gpus: 4
+
+workloads:
+  - name: chat
+    input_len: 256
+    output_len: 256
+  - name: prefill_heavy
+    input_len: 2048
+    output_len: 128
+  - name: decode_heavy
+    input_len: 128
+    output_len: 512
+
+# Same count as baseline/ffn-split so points compare directly.
+num_requests: 2000
+warmup_requests: 5
+# Union of the runner's per-workload rates (scripts/run_kernel_ablation.sh).
+request_rates: [32, 48, 128, 160]
+repeats: 1
+streaming: true
+
+server:
+  model_path: ${MODEL_PATH}
+  host: 127.0.0.1
+  port: 8000
+  ffn_port: 8001
+  env:
+    VLLM_USE_V2_MODEL_RUNNER: "1"
+    VLLM_USE_FLASHINFER_SAMPLER: "0"
+    HF_HUB_OFFLINE: "1"
+    TRITON_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/triton
+    TORCHINDUCTOR_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/torchinductor
+    VLLM_CACHE_ROOT: /tmp/$USER-afd-$SLURM_JOB_ID/vllm
+  options:
+    max_model_len: 4096
+    gpu_memory_utilization: 0.85
+    enable_expert_parallel: true
+    api_server_count: 4
+    async_scheduling: true
+    enforce_eager: false
+    compilation_config:
+      cudagraph_mode: FULL_DECODE_ONLY
+    trust_remote_code: true
+    enable_dbo: false
+    enable_prefix_caching: false
+
+# Expanded at launch (env.sh sets AFD_REPO); the folder name keeps the
+# unexpanded string, so every teammate's runs share result folders.
+x-tuned-moe: &tuned_moe
+  VLLM_TUNED_CONFIG_FOLDER: ${AFD_REPO}/kernels/fused_moe_tuning/configs
+
+x-colocated-server: &colocated_options
+  max_num_seqs: 256
+  max_num_batched_tokens: 2048
+  max_cudagraph_capture_size: 256
+
+x-afd-role: &afd_role
+  max_num_seqs: 512
+  max_num_batched_tokens: 4096
+  max_cudagraph_capture_size: 512
+
+systems:
+  # ---- colocated DP4/TP1 + EP4 (= baseline.yaml colocated) ----
+  colocated:
+    system: &colocated
+      type: colocated
+      data_parallel_size: 4
+    server:
+      options: *colocated_options
+
+  colocated_moe:
+    system: *colocated
+    server:
+      options: *colocated_options
+      env: *tuned_moe
+
+  colocated_splits:
+    system: &colocated_splits
+      type: colocated
+      data_parallel_size: 4
+      optimizations: [mla_splits]
+      plugin_source: ${AFD_WORK}/deps/afd-plugin
+    server:
+      options: *colocated_options
+
+  colocated_both:
+    system: *colocated_splits
+    server:
+      options: *colocated_options
+      env: *tuned_moe
+
+  # ---- AFD 2A/2F, dispatch_combine (= ffn_split.yaml a2_f2) ----
+  afd:
+    system: &afd
+      type: afd
+      optimizations: [dispatch_combine]
+      plugin_source: ${AFD_WORK}/deps/afd-plugin
+      attention_gpus: 2
+      ffn_gpus: 2
+      attention_data_parallel_size: 2
+      ffn_data_parallel_size: 2
+      connector_host: 127.0.0.1
+      connector_port: 6269
+    server: &afd_server
+      attention_options:
+        <<: *afd_role
+        data_parallel_rpc_port: 29550
+      ffn_options:
+        <<: *afd_role
+        data_parallel_rpc_port: 29560
+
+  afd_moe:
+    system: *afd
+    server:
+      <<: *afd_server
+      env: *tuned_moe
+
+  afd_splits:
+    system: &afd_splits
+      type: afd
+      optimizations: [dispatch_combine, mla_splits]
+      plugin_source: ${AFD_WORK}/deps/afd-plugin
+      attention_gpus: 2
+      ffn_gpus: 2
+      attention_data_parallel_size: 2
+      ffn_data_parallel_size: 2
+      connector_host: 127.0.0.1
+      connector_port: 6269
+    server: *afd_server
+
+  afd_both:
+    system: *afd_splits
+    server:
+      <<: *afd_server
+      env: *tuned_moe
+
+client:
+  output_dir: /global/cfs/cdirs/m4999/team11/runs/kernel-tuning
+  tokenizer_revision: null
+  ready_timeout_s: 900
+  request_timeout_s: 900
+  require_server_manifest: true
