@@ -40,13 +40,17 @@ without changing the layout again.
 
 ## Enable
 
+Only together with `dc_fused_kernels`: the pair is one ablation step (only
+the pair has been measured), and `optimizations/registry.py` rejects either
+one alone.
+
 ```yaml
 system:
-  optimizations: [dispatch_combine, dc_mailbox]   # dc_mailbox must follow
+  optimizations: [dispatch_combine, dc_mailbox, dc_fused_kernels]   # this order
 ```
 
-See `benchmarks/configs/dc_overlays.yaml` (the `*_dc_base` and `*_dc_mailbox`
-systems, both with mla_splits and tuned MoE tiles).
+See `benchmarks/configs/dc_overlays.yaml` (the `*_dc_fused` systems, with
+mla_splits and tuned MoE tiles) and `benchmarks/configs/ablation.yaml` (`dc_fused`).
 
 ## Interface for a fused pack (dc_fused_kernels)
 

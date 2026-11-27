@@ -51,3 +51,4 @@ same connector name with a double-buffered, unpack-free transport; see
 [dc_mailbox/README.md](dc_mailbox/README.md).
 `dc_fused_kernels` (after `dc_mailbox`) replaces the Attention-side pack and
 combine with fused kernels; see [dc_fused_kernels/README.md](dc_fused_kernels/README.md).
+The two are one step: select both or neither (`registry.py` enforces this).

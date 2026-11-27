@@ -139,7 +139,9 @@ def run(a):
           f"{len(out['generate'])}/{len(PROMPTS)} generated, {len(out['errors'])} errors")
     for e in out["errors"]:
         print("  ", e)
-    return 0 if not out["errors"] else 1
+    # Scoring may be unsupported by a connector; generation alone still answers the question,
+    # so only an empty run counts as a failure (compare reports the errors either way).
+    return 0 if out["generate"] or out["score"] else 1
 
 
 def argmax(top):
@@ -156,7 +158,8 @@ def compare_pair(ref, sys_):
     positions = 0
     for pr, ps in zip(ref["score"], sys_["score"]):
         if pr["tokens"] != ps["tokens"]:
-            raise ValueError("scored passages tokenized differently; not the same model/tokenizer")
+            raise ValueError(f"{sys_.get('label')}: scored passages tokenized differently from "
+                             f"{ref.get('label')}; not the same model/tokenizer")
         for lr, ls, tr, ts in zip(pr["token_logprobs"], ps["token_logprobs"], pr["top"], ps["top"]):
             if lr is None or ls is None or not tr or not ts:
                 continue  # first prompt token has no logprob
@@ -172,7 +175,10 @@ def compare_pair(ref, sys_):
         if gr["tokens"] == gs["tokens"]:
             same += 1
             continue
-        i = next(i for i, (x, y) in enumerate(zip(gr["tokens"], gs["tokens"])) if x != y)
+        i = next((i for i, (x, y) in enumerate(zip(gr["tokens"], gs["tokens"])) if x != y), None)
+        if i is None:  # one is a prefix of the other (stopped early): diverges at the shorter end
+            divs.append(min(len(gr["tokens"]), len(gs["tokens"])))
+            continue
         divs.append(i)
         v = sorted(gr["top"][i].values(), reverse=True)
         div_gaps.append(v[0] - v[1] if len(v) > 1 else float("inf"))
