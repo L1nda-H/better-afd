@@ -14,7 +14,9 @@ Uses compare.py's definitions unchanged (goodput under the team SLOs, steady_tok
 identical-request check), so numbers match the baseline comparison. Writes to -o:
   points.csv       every point of every system, with ratios to the reference at the same rate
   summary.csv      per workload and system: peak and steady throughput, max goodput and SLO
-                   capacity per SLO, each also as a ratio to the reference
+                   capacity per SLO, each also as a ratio to the reference; untested_below is set
+                   when the system skipped rates other systems ran below its lowest one, so its
+                   SLO capacity is only measured from that rate up
   coverage.csv     workload x rate x system: complete, failed requests, incomplete, missing (in
                    that system's sweep but not run) or not in sweep
   correctness.csv  per shared point: identical requests and output agreement with the reference;
@@ -149,6 +151,7 @@ def write(path, rows):
 def summarize(points, systems, reference):
     rows = []
     for w in sorted({p["workload"] for p in points}):
+        lowest = min(p["rate"] for p in points if p["workload"] == w)
         per = {}
         for label in systems:
             ps = [p for p in points if p["workload"] == w and p["system"] == label]
@@ -158,6 +161,10 @@ def summarize(points, systems, reference):
                        rates=" ".join(f"{p['rate']:g}" for p in sorted(ps, key=lambda p: p["rate"])),
                        max_tok_s=max(p["tok_s"] for p in ps),
                        max_steady_tok_s=max(p["steady_tok_s"] for p in ps))
+            first = min(p["rate"] for p in ps)
+            # SLO capacity walks up from the system's own lowest rate; rates below it that other
+            # systems ran are unknown, so the capacity is not comparable without this flag.
+            row["untested_below"] = first if first > lowest else None
             for name in SLOS:
                 top = max(ps, key=lambda p: p[f"goodput_{name}"])
                 row[f"max_goodput_{name}"], row[f"max_goodput_{name}_rate"] = top[f"goodput_{name}"], top["rate"]
@@ -176,7 +183,8 @@ def show(rows, reference, coverage_rows, systems):
     def num(v, fmt):
         return "-" if v is None else format(v, fmt)
     print(f"Reference: {reference}   (x = ratio to reference; SLO cap = highest rate meeting the SLO "
-          "for 90% of requests at it and every lower tested rate)\n")
+          "for 90% of requests at it and every lower tested rate;\n"
+          "  * = this system did not run the lowest rates, so its cap counts only from its first rate)\n")
     head = f"{'workload':16}{'system':22}{'pts':>4}{'steady tok/s':>13}{'x':>6}"
     for name in SLOS:
         head += f"{'good ' + name[:5]:>13}{'x':>6}{'SLO cap':>8}"
@@ -187,10 +195,17 @@ def show(rows, reference, coverage_rows, systems):
         line = f"{(w if w != last else ''):16}{r['system'][:21]:22}{r['points']:>4}"
         line += f"{r['max_steady_tok_s']:>13.0f}{num(r['max_steady_tok_s_vs_ref'], '.2f'):>6}"
         for name in SLOS:
+            cap = f"{r[f'slo_capacity_{name}']:g}" + ("*" if r["untested_below"] else "")
             line += (f"{r[f'max_goodput_{name}']:>13.0f}{num(r[f'max_goodput_{name}_vs_ref'], '.2f'):>6}"
-                     f"{r[f'slo_capacity_{name}']:>8g}")
+                     f"{cap:>8}")
         print(line)
         last = w
+    flagged = [r for r in rows if r["untested_below"]]
+    if flagged:
+        print("\n* SLO cap measured only from the first rate the system ran:")
+        for r in flagged:
+            print(f"  {r['workload'].split('_in')[0]:14} {r['system']:22} first rate {r['untested_below']:g} "
+                  f"(rates: {r['rates']})")
     gaps = [(c["workload"].split("_in")[0], c["rate"], label, c[label])
             for c in coverage_rows for label in systems if c[label] not in ("complete", "not in sweep")]
     states = [c[l] for c in coverage_rows for l in systems if c[l] != "not in sweep"]
