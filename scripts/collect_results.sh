@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # After your baseline jobs finish: check that every point is complete, then
 # copy the small per-point records (summaries, configs, exact launch commands;
-# under 1 MB per system) into baseline_results/runs/<system>/ for git. The
-# full per-request data stays in the shared folder for the comparison.
+# under 1 MB per system) into baseline_results/runs/<system>/ to inspect
+# locally. The full per-request data stays in the shared folder.
 #
 #   bash scripts/collect_results.sh afd afd_dbo
 #   bash scripts/collect_results.sh colocated
@@ -34,14 +34,5 @@ if ! python3 benchmarks/baseline_status.py --config "$CONFIG" check "${systems[@
   fi
 fi
 python3 benchmarks/baseline_status.py --config "$CONFIG" collect "${systems[@]}" --dest baseline_results/runs || true
-
-paths=()
-for system in "${systems[@]}"; do paths+=("baseline_results/runs/$system"); done
-cat <<EOF
-
-Now commit and push to the alice branch:
-  git add ${paths[*]}
-  git commit -m "Add baseline results: ${systems[*]}"
-  git pull --rebase origin alice
-  git push origin alice
-EOF
+echo
+echo "Records written to baseline_results/runs/ for local inspection; the shared runs folder is the record."

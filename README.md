@@ -20,13 +20,18 @@ caching off. Workloads (input/output tokens): `chat` 256/256,
 All of it is in [`benchmarks/configs/baseline.yaml`](benchmarks/configs/baseline.yaml);
 don't edit it, or your results won't line up with everyone else's.
 
+The baseline is complete: all three systems' data is in
+`/global/cfs/cdirs/m4999/team11/runs/baseline/`. Steps 1–6 below are how it
+was produced, and still work for rerunning a system. The optimizations and
+sweeps built on it are listed in [Beyond the baseline](#beyond-the-baseline).
+
 ## Who does what
 
 | Step | Who | Runs on |
 |---|---|---|
 | 1–3. Set up and check | everyone who runs a system | login node, then a 30 min debug job |
 | 4. Run your systems | teammate A: `afd` and `afd_dbo`; teammate B: `colocated` | GPU batch jobs |
-| 5. Push your results | teammates A and B | login node |
+| 5. Check completeness (optional local records) | teammates A and B | login node |
 | 6. Compare the systems | Alice | login node |
 
 **Where results go.** Every run writes its full data to Team 11's shared
@@ -34,7 +39,8 @@ project folder, `/global/cfs/cdirs/m4999/team11/runs/baseline/` (set in
 `baseline.yaml`). Everyone in project `m4999` can read and write it, and it
 isn't purged like `$PSCRATCH`. So nobody copies raw data around: the
 comparison reads all three systems from there, whoever ran them. Git holds
-only the small records from step 5 and the comparison from step 6.
+code, configs and the small kernel-tuning CSVs; benchmark results stay in the
+shared folder.
 
 Run every command from the repo root on a Perlmutter **login node**. The
 batch jobs charge project `m4999`; add `-A <account>` to an `sbatch` line to
@@ -44,8 +50,7 @@ use another one (the shared folder still needs `m4999` membership).
 
 ```bash
 git clone git@github.com:L1nda-H/better-afd.git
-cd better-afd
-git checkout alice
+cd better-afd                      # main has everything below
 ```
 
 ## 2. Install once (needs network)
@@ -93,7 +98,7 @@ Check progress with `squeue -u $USER` and
 `Done: <system>`. If a job times out or points fail, submit the same command
 again: finished points are skipped and the sweep resumes where it stopped.
 
-## 5. Push your results
+## 5. Check completeness
 
 When your jobs are done:
 
@@ -107,21 +112,14 @@ which are missing if not, so you can resubmit. It then copies a small record
 of each system into `baseline_results/runs/<system>/`, under 1 MB: a
 `points.csv` table (throughput and p50/p99 TTFT, TPOT and end-to-end latency
 per point), each point's summary and settings, and the exact vLLM launch
-commands. It prints the git commands to push them to `alice`:
-
-```bash
-git add baseline_results/runs/<system> …
-git commit -m "Add baseline results: <systems>"
-git pull --rebase origin alice     # the other teammate may have pushed first
-git push origin alice
-```
+commands. These records are no longer kept in git (the shared folder is the
+record), so you only need them to inspect a run locally.
 
 ## 6. Compare the systems (Alice)
 
-Once both teammates have pushed:
+Once every system's sweep is complete in the shared folder:
 
 ```bash
-git pull origin alice
 bash scripts/compare_baseline.sh
 ```
 
@@ -144,8 +142,8 @@ Each `summary.txt` is a side-by-side table per workload and rate: output
 tok/s, TTFT, TPOT, and goodput under two SLOs. The SLOs are interactive
 (TTFT ≤ 500 ms, TPOT ≤ 50 ms) and relaxed (2000 ms and 100 ms). The last
 column is the throughput ratio. `correctness.csv` confirms both systems got
-identical requests and compares their outputs. Publish it with the git
-commands the script prints.
+identical requests and compares their outputs. The output folder is
+generated and not committed.
 
 ## Running a system interactively
 
@@ -178,11 +176,43 @@ startup and needs `CUDA_HOME`. Other useful flags:
 - `python3 benchmarks/baseline_status.py check afd` (after `source env.sh serve`)
   shows which points of a system are done.
 
+## Beyond the baseline
+
+All AFD optimizations live in [`optimizations/`](optimizations/README.md) and
+are selected per system with `system.optimizations` in a config; serving
+applies them to a fresh copy of the AFD plugin at launch. Each run's folder
+name includes a digest of the optimization sources, so results from
+different code versions never mix.
+
+| Optimization | What it does | Config |
+|---|---|---|
+| `dispatch_combine` | GPU dispatch/combine connector replacing the stock P2P NCCL one; also allows Attention < FFN splits | `dispatch_combine.yaml` |
+| `mla_splits` | Batch-aware MLA decode split count (from `kernels/mla_decode_splits/`) | `kernel_tuning.yaml` |
+| Tuned fused-MoE tiles | `VLLM_TUNED_CONFIG_FOLDER` → `kernels/fused_moe_tuning/configs` (an env setting, not an optimization module) | `kernel_tuning.yaml` |
+| `dc_mailbox` + `dc_fused_kernels` | Double-buffered mailbox transport plus fused Attention-side pack/combine kernels, on top of `dispatch_combine`; always used together | `dc_overlays.yaml` |
+
+Sweeps run on top of the baseline, each with its own config and batch script.
+Data goes to a matching folder under the shared `runs/`:
+
+| Sweep | Config | Script | Shared folder |
+|---|---|---|---|
+| Attention/FFN GPU split (1/3, 2/2, 3/1) | `ffn_split.yaml` | `scripts/run_ffn_split.sh`, figures: `scripts/plot_ffn_split.py` | `runs/ffn-split/` |
+| Kernel microbenchmarks (fused-MoE tiles, MLA split counts; no server) | | `scripts/run_kernel_tuning.sh` | `kernels/*/results/` (in git) |
+| End-to-end effect of the kernel tunings | `kernel_tuning.yaml` | `scripts/run_kernel_ablation.sh` | `runs/kernel-tuning/` |
+| dispatch_combine transport overlays | `dc_overlays.yaml` | (run with `benchmarks/serve.py` / `scripts/client.sh`) | `runs/dc-overlays/` |
+| Two-node AFD baseline | `multinode.yaml` | | `runs/multinode-baseline/` |
+
+To compare any set of systems, use `scripts/compare.py` (two systems) or
+`scripts/plot_comparison.py LABEL=DIR ...` (figures). For Nsight profiles,
+start the server with `AFD_PROFILE=1 bash scripts/server.sh ...` and analyze the
+reports with `scripts/analyze_profile.py`.
+
 ## Repository layout
 
 | Path | Purpose |
 |---|---|
 | `benchmarks/configs/baseline.yaml` | The benchmark spec: shared settings plus the three `systems:` |
+| `benchmarks/configs/*.yaml` | Sweeps on top of the baseline (see [Beyond the baseline](#beyond-the-baseline)) |
 | `scripts/run_baseline.sh` | Batch job: run one or more systems (step 4) |
 | `scripts/collect_results.sh` | Check completeness and copy small records for git (step 5) |
 | `scripts/compare_baseline.sh` | Plots and tables for all three systems (step 6) |
@@ -190,7 +220,12 @@ startup and needs `CUDA_HOME`. Other useful flags:
 | `scripts/client.sh`, `benchmarks/run_benchmark.py` | Generate requests and record results |
 | `benchmarks/configuration.py` | Config loading, validation and experiment naming |
 | `benchmarks/baseline_status.py` | Find a system's results and list which points are done |
-| `analyze.py`, `scripts/compare.py` | Plotting and comparison tables used by step 6 |
-| `baseline_results/` | Committed records (`runs/`) and the comparison (`comparison/`) |
+| `analyze.py`, `scripts/compare.py`, `scripts/plot_comparison.py` | Plotting and comparison tables used by step 6 |
+| `optimizations/` | AFD optimizations, selected with `system.optimizations` |
+| `kernels/` | Kernel tuning: fused-MoE tiles and MLA decode split counts, with results |
+| `scripts/run_*.sh` | Batch jobs for the baseline and each sweep |
+| `results/` | Local job logs (`*.out`) and other run outputs; git-ignored |
 | `setup.sh`, `SETUP.md`, `env.sh`, `activate_ccl.sh` | Environment setup |
-| `archive/` | Earlier experiments, configs and results (see [archive/README.md](archive/README.md)) |
+
+`baseline_results/` (steps 5–6) is created locally by the scripts and isn't in
+git. Benchmark data lives only in the shared `runs/` folder.

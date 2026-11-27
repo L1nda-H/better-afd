@@ -159,7 +159,7 @@ budget. It does not replay an entire agent session or execute tools.
 [vLLM loader](https://github.com/vllm-project/vllm/blob/v0.30.0/vllm/benchmarks/datasets/datasets.py))
 
 The matched baseline uses synthetic requests (see [README.md](README.md)); ShareGPT is kept for
-later workload studies. Earlier ShareGPT runs are in [archive/alice-collocated](archive/alice-collocated/EXPERIMENTS.md).
+later workload studies.
 
 > Other compatible ShareGPT variants in the same pinned dataset repository:
 >
