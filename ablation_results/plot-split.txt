@@ -1,0 +1,10 @@
+afd: 24 points from /global/homes/a/atu2/better-afd/ablation_results/tables/points.csv
+dc: 18 points from /global/homes/a/atu2/better-afd/ablation_results/tables/points.csv
+dc_1a3f: 18 points from /global/homes/a/atu2/better-afd/ablation_results/tables/points.csv
+dc_3a1f: 18 points from /global/homes/a/atu2/better-afd/ablation_results/tables/points.csv
+Wrote /global/homes/a/atu2/better-afd/ablation_results/figures-split/throughput_vs_load.png
+Wrote /global/homes/a/atu2/better-afd/ablation_results/figures-split/latency_vs_load.png
+Wrote /global/homes/a/atu2/better-afd/ablation_results/figures-split/pareto.png
+Wrote /global/homes/a/atu2/better-afd/ablation_results/figures-split/slo_attainment.png
+Wrote /global/homes/a/atu2/better-afd/ablation_results/figures-split/relative_to_afd.png
+Wrote /global/homes/a/atu2/better-afd/ablation_results/figures-split/summary_bars.png

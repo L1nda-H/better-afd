@@ -17,6 +17,8 @@ from pathlib import Path
 
 SLOS = {"interactive": (500.0, 50.0), "relaxed": (2000.0, 100.0)}  # TTFT ms, TPOT ms
 MIN_REQUESTS = 50  # Without -n, skip pilot cases.
+SATURATION = 0.9   # Delivered / offered output tokens/s below this = saturated.
+ATTAINMENT = 0.9   # Share of requests that must meet an SLO for SLO capacity.
 NAME = re.compile(r"^(?P<w>[a-z_]+_in\d+_out\d+)_r(?P<r>[\d.]+)_n(?P<n>\d+)_repeat(?P<k>\d+)__")
 
 
@@ -33,6 +35,9 @@ def cases(exp, num_requests):
             continue
         if int(m["n"]) != num_requests if num_requests else int(m["n"]) < MIN_REQUESTS:
             continue
+        s = json.loads((d / "summary.json").read_text())
+        if not s.get("completed_requests") and not s.get("failed_requests"):
+            continue  # Aborted before any request finished: nothing to measure.
         out[(m["w"], float(m["r"]), int(m["n"]))][int(m["k"])] = d
     return out
 
@@ -72,6 +77,28 @@ def mean_point(system, key, reps):
             out[f] = st.mean(m[f] for m in ms)
     out["tok_s_min"], out["tok_s_max"] = min(m["tok_s"] for m in ms), max(m["tok_s"] for m in ms)
     return out
+
+
+def workload_info(name):
+    """'chat_in256_out256' -> ('chat', 256, 256)."""
+    base, rest = name.rsplit("_in", 1)
+    inp, out = rest.split("_out")
+    return base, int(inp), int(out)
+
+
+def saturated(p):
+    """Delivers under SATURATION of the offered output tokens/s while requests still arrive."""
+    return p["steady_tok_s"] < SATURATION * p["rate"] * workload_info(p["workload"])[2]
+
+
+def slo_capacity(rows, name):
+    """Highest tested rate where it and every lower rate meet the attainment target."""
+    best = 0.0
+    for r in sorted(rows, key=lambda r: r["rate"]):
+        if r[f"good_frac_{name}"] < ATTAINMENT:
+            break
+        best = r["rate"]
+    return best
 
 
 def common_prefix(a, b):

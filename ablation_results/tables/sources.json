@@ -1,0 +1,295 @@
+{
+  "reference": "afd",
+  "num_requests": 2000,
+  "systems": {
+    "afd": {
+      "folder": "/global/cfs/cdirs/m4999/team11/runs/baseline/afd_a2_f2_dp2_dbo-off_prefix-off_seqs-512_batch-4096__b5a15d256465f517",
+      "system_name": "afd",
+      "system": {
+        "type": "afd",
+        "attention_gpus": 2,
+        "ffn_gpus": 2,
+        "role_data_parallel_size": 2,
+        "connector": "P2pNcclAFDConnector",
+        "connector_options": {}
+      },
+      "options": {
+        "enable_dbo": false,
+        "enforce_eager": false,
+        "compilation_config": {
+          "cudagraph_mode": "FULL_DECODE_ONLY"
+        },
+        "enable_prefix_caching": false
+      },
+      "request_rates": [
+        4,
+        8,
+        16,
+        32,
+        48,
+        64,
+        96,
+        128
+      ],
+      "num_requests": 2000
+    },
+    "afd_dbo": {
+      "folder": "/global/cfs/cdirs/m4999/team11/runs/baseline/afd_a2_f2_dp2_dbo-on_prefix-off_seqs-512_batch-4096__c039f2a1ea24900b",
+      "system_name": "afd_dbo",
+      "system": {
+        "type": "afd",
+        "attention_gpus": 2,
+        "ffn_gpus": 2,
+        "role_data_parallel_size": 2,
+        "connector": "P2pNcclAFDConnector",
+        "connector_options": {}
+      },
+      "options": {
+        "enable_dbo": true,
+        "enforce_eager": false,
+        "compilation_config": {
+          "cudagraph_mode": "FULL_DECODE_ONLY"
+        },
+        "enable_prefix_caching": false
+      },
+      "request_rates": [
+        4,
+        8,
+        16,
+        32,
+        48,
+        64,
+        96,
+        128
+      ],
+      "num_requests": 2000
+    },
+    "colocated": {
+      "folder": "/global/cfs/cdirs/m4999/team11/runs/baseline/colocated_dp4_tp1_dbo-off_prefix-off_seqs-256_batch-2048__d6139847dc62094f",
+      "system_name": "colocated",
+      "system": {
+        "type": "colocated",
+        "data_parallel_size": 4,
+        "tensor_parallel_size": 1
+      },
+      "options": {
+        "enable_dbo": false,
+        "enforce_eager": false,
+        "compilation_config": {
+          "cudagraph_mode": "FULL_DECODE_ONLY"
+        },
+        "max_num_seqs": 256,
+        "max_num_batched_tokens": 2048,
+        "enable_prefix_caching": false
+      },
+      "request_rates": [
+        4,
+        8,
+        16,
+        32,
+        48,
+        64,
+        96,
+        128
+      ],
+      "num_requests": 2000
+    },
+    "dc": {
+      "folder": "/global/cfs/cdirs/m4999/team11/runs/ffn-split/afd_a2_f2_adp2_fdp2_dbo-off_prefix-off_seqs-512_batch-4096__26e3b4d5f147a3f4",
+      "system_name": "a2_f2",
+      "system": {
+        "type": "afd",
+        "attention_gpus": 2,
+        "ffn_gpus": 2,
+        "attention_data_parallel_size": 2,
+        "ffn_data_parallel_size": 2,
+        "connector": "GpuM2NAFDConnector",
+        "connector_options": {
+          "compute_gate_on_attention": true
+        },
+        "optimizations": [
+          "dispatch_combine"
+        ],
+        "optimization_digest": "be7cc36dc3d049549c613e42a21f0cd90cddd0a4b8f6f37ea579b81e621f8bfb"
+      },
+      "options": {
+        "enable_dbo": false,
+        "enforce_eager": false,
+        "compilation_config": {
+          "cudagraph_mode": "FULL_DECODE_ONLY",
+          "mode": 0
+        },
+        "enable_prefix_caching": false
+      },
+      "request_rates": [
+        8,
+        16,
+        24,
+        32,
+        48,
+        64,
+        96,
+        128,
+        160
+      ],
+      "num_requests": 2000
+    },
+    "dc_1a3f": {
+      "folder": "/global/cfs/cdirs/m4999/team11/runs/ffn-split/afd_a1_f3_adp1_fdp3_dbo-off_prefix-off_seqs-1024_batch-8192__e782af771d59e4ba",
+      "system_name": "a1_f3",
+      "system": {
+        "type": "afd",
+        "attention_gpus": 1,
+        "ffn_gpus": 3,
+        "attention_data_parallel_size": 1,
+        "ffn_data_parallel_size": 3,
+        "connector": "GpuM2NAFDConnector",
+        "connector_options": {
+          "compute_gate_on_attention": true
+        },
+        "optimizations": [
+          "dispatch_combine"
+        ],
+        "optimization_digest": "be7cc36dc3d049549c613e42a21f0cd90cddd0a4b8f6f37ea579b81e621f8bfb"
+      },
+      "options": {
+        "enable_dbo": false,
+        "enforce_eager": false,
+        "compilation_config": {
+          "cudagraph_mode": "FULL_DECODE_ONLY",
+          "mode": 0
+        },
+        "enable_prefix_caching": false
+      },
+      "request_rates": [
+        8,
+        16,
+        24,
+        32,
+        48,
+        64,
+        96,
+        128,
+        160
+      ],
+      "num_requests": 2000
+    },
+    "dc_3a1f": {
+      "folder": "/global/cfs/cdirs/m4999/team11/runs/ffn-split/afd_a3_f1_adp3_fdp1_dbo-off_prefix-off_seqs-344_batch-2736__3a93022d6a964ff1",
+      "system_name": "a3_f1",
+      "system": {
+        "type": "afd",
+        "attention_gpus": 3,
+        "ffn_gpus": 1,
+        "attention_data_parallel_size": 3,
+        "ffn_data_parallel_size": 1,
+        "connector": "GpuM2NAFDConnector",
+        "connector_options": {
+          "compute_gate_on_attention": true
+        },
+        "optimizations": [
+          "dispatch_combine"
+        ],
+        "optimization_digest": "be7cc36dc3d049549c613e42a21f0cd90cddd0a4b8f6f37ea579b81e621f8bfb"
+      },
+      "options": {
+        "enable_dbo": false,
+        "enforce_eager": false,
+        "compilation_config": {
+          "cudagraph_mode": "FULL_DECODE_ONLY",
+          "mode": 0
+        },
+        "enable_prefix_caching": false
+      },
+      "request_rates": [
+        8,
+        16,
+        24,
+        32,
+        48,
+        64,
+        96,
+        128,
+        160
+      ],
+      "num_requests": 2000
+    },
+    "dc_splits": {
+      "folder": "/global/cfs/cdirs/m4999/team11/runs/kernel-tuning/afd_a2_f2_adp2_fdp2_dbo-off_prefix-off_seqs-512_batch-4096__879febaf79357dba",
+      "system_name": "afd_both",
+      "system": {
+        "type": "afd",
+        "attention_gpus": 2,
+        "ffn_gpus": 2,
+        "attention_data_parallel_size": 2,
+        "ffn_data_parallel_size": 2,
+        "connector": "GpuM2NAFDConnector",
+        "connector_options": {
+          "compute_gate_on_attention": true
+        },
+        "optimizations": [
+          "dispatch_combine",
+          "mla_splits"
+        ],
+        "optimization_digest": "5863b52d0490217c31f45cb6742c3c1cae6fc7bcd5bb83a1459366f57cae2814"
+      },
+      "options": {
+        "enable_dbo": false,
+        "enforce_eager": false,
+        "compilation_config": {
+          "cudagraph_mode": "FULL_DECODE_ONLY",
+          "mode": 0
+        },
+        "enable_prefix_caching": false
+      },
+      "request_rates": [
+        32,
+        48,
+        128,
+        160
+      ],
+      "num_requests": 2000
+    },
+    "dc_fused": {
+      "folder": "/global/cfs/cdirs/m4999/team11/runs/dc-overlays-rerun/afd_a2_f2_adp2_fdp2_dbo-off_prefix-off_seqs-512_batch-4096__c21fd89f10128e7c",
+      "system_name": "a2_f2_dc_fused",
+      "system": {
+        "type": "afd",
+        "attention_gpus": 2,
+        "ffn_gpus": 2,
+        "attention_data_parallel_size": 2,
+        "ffn_data_parallel_size": 2,
+        "connector": "GpuM2NAFDConnector",
+        "connector_options": {
+          "compute_gate_on_attention": true
+        },
+        "optimizations": [
+          "dispatch_combine",
+          "mla_splits",
+          "dc_mailbox",
+          "dc_fused_kernels"
+        ],
+        "optimization_digest": "fb9bf8f32148a5afec754cfddbe8c3810fd00c86f3335644100420b6b4fbe589"
+      },
+      "options": {
+        "enable_dbo": false,
+        "enforce_eager": false,
+        "compilation_config": {
+          "cudagraph_mode": "FULL_DECODE_ONLY",
+          "mode": 0
+        },
+        "enable_prefix_caching": false
+      },
+      "request_rates": [
+        1,
+        4,
+        16,
+        32,
+        64,
+        96,
+        128
+      ],
+      "num_requests": 2000
+    }
+  }
+}

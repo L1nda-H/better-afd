@@ -1,0 +1,67 @@
+Reference: afd   (x = ratio to reference; SLO cap = highest rate meeting the SLO for 90% of requests at it and every lower tested rate)
+
+workload        system                 pts steady tok/s     x   good inter     x SLO cap   good relax     x SLO cap
+chat            afd                      8        13730  1.00         3829  1.00      16        12210  1.00      64
+                afd_dbo                  8        15787  1.15         3733  0.97      16         7878  0.65      32
+                colocated                8        17945  1.31        10119  2.64      16        13693  1.12      64
+                dc                       7        15764  1.15        13278  3.47      64        13278  1.09      64
+                dc_1a3f                  7        12502  0.91         7383  1.93      32        12211  1.00      64
+                dc_3a1f                  7        13657  0.99         7035  1.84      32        12170  1.00      64
+                dc_splits                1        16329  1.19            0  0.00       0         8924  0.73       0
+                dc_fused                 2        14416  1.05        13620  3.56      64        13620  1.12      64
+decode_heavy    afd                      8        16421  1.00         7491  1.00      16        12878  1.00      32
+                afd_dbo                  8        16795  1.02         9524  1.27       8         9524  0.74      16
+                colocated                8        24505  1.49        13329  1.78      16        14193  1.10      32
+                dc                       6        19467  1.19        13651  1.82      32        17672  1.37      48
+                dc_1a3f                  6        15120  0.92         7580  1.01      16        12877  1.00      32
+                dc_3a1f                  6        16853  1.03        12951  1.73      32        12951  1.01      32
+prefill_heavy   afd                      8         2167  1.00          944  1.00       8         1029  1.00       8
+                afd_dbo                  8         2741  1.26          931  0.99       8         1028  1.00       8
+                colocated                8         3783  1.75          940  1.00       8         2043  1.99      16
+                dc                       5         2474  1.14         1022  1.08       8         1860  1.81      16
+                dc_1a3f                  5         1880  0.87         1013  1.07       8         1030  1.00       8
+                dc_3a1f                  5         2117  0.98          932  0.99       8         1027  1.00       8
+                dc_splits                1         2419  1.12            1  0.00       0            1  0.00       0
+
+Coverage: 130 complete of 169 planned system-points
+  chat           r4     dc_fused               missing
+  chat           r8     dc                     missing
+  chat           r8     dc_1a3f                missing
+  chat           r8     dc_3a1f                missing
+  chat           r16    dc_fused               missing
+  chat           r32    dc_splits              missing
+  chat           r48    dc_splits              missing
+  chat           r96    dc_fused               missing
+  chat           r128   dc_splits              missing
+  chat           r128   dc_fused               missing
+  decode_heavy   r4     dc_fused               missing
+  decode_heavy   r8     dc                     missing
+  decode_heavy   r8     dc_1a3f                missing
+  decode_heavy   r8     dc_3a1f                missing
+  decode_heavy   r16    dc_fused               missing
+  decode_heavy   r32    dc_splits              missing
+  decode_heavy   r32    dc_fused               missing
+  decode_heavy   r48    dc_splits              missing
+  decode_heavy   r64    dc_fused               missing
+  decode_heavy   r96    dc_fused               missing
+  decode_heavy   r128   dc_splits              missing
+  decode_heavy   r128   dc_fused               missing
+  prefill_heavy  r4     dc_fused               missing
+  prefill_heavy  r16    dc_fused               missing
+  prefill_heavy  r32    dc_splits              missing
+  prefill_heavy  r32    dc_fused               missing
+  prefill_heavy  r64    dc                     missing
+  prefill_heavy  r64    dc_1a3f                missing
+  prefill_heavy  r64    dc_3a1f                missing
+  prefill_heavy  r64    dc_fused               missing
+  prefill_heavy  r96    dc                     missing
+  prefill_heavy  r96    dc_1a3f                missing
+  prefill_heavy  r96    dc_3a1f                missing
+  prefill_heavy  r96    dc_fused               missing
+  prefill_heavy  r128   dc                     missing
+  prefill_heavy  r128   dc_1a3f                missing
+  prefill_heavy  r128   dc_3a1f                missing
+  prefill_heavy  r128   dc_splits              missing
+  prefill_heavy  r128   dc_fused               missing
+
+Wrote /global/homes/a/atu2/better-afd/ablation_results/tables/points.csv, summary.csv, coverage.csv, correctness.csv, sources.json

@@ -1,0 +1,27 @@
+workload,rate,afd,afd_dbo,colocated,dc,dc_1a3f,dc_3a1f,dc_splits,dc_fused
+chat_in256_out256,4.0,complete,complete,complete,not in sweep,not in sweep,not in sweep,not in sweep,missing
+chat_in256_out256,8.0,complete,complete,complete,missing,missing,missing,not in sweep,not in sweep
+chat_in256_out256,16.0,complete,complete,complete,complete,complete,complete,not in sweep,missing
+chat_in256_out256,32.0,complete,complete,complete,complete,complete,complete,missing,complete
+chat_in256_out256,48.0,complete,complete,complete,complete,complete,complete,missing,not in sweep
+chat_in256_out256,64.0,complete,complete,complete,complete,complete,complete,not in sweep,complete
+chat_in256_out256,96.0,complete,complete,complete,complete,complete,complete,not in sweep,missing
+chat_in256_out256,128.0,complete,complete,complete,complete,complete,complete,missing,missing
+chat_in256_out256,160.0,not in sweep,not in sweep,not in sweep,complete,complete,complete,complete,not in sweep
+decode_heavy_in128_out512,4.0,complete,complete,complete,not in sweep,not in sweep,not in sweep,not in sweep,missing
+decode_heavy_in128_out512,8.0,complete,complete,complete,missing,missing,missing,not in sweep,not in sweep
+decode_heavy_in128_out512,16.0,complete,complete,complete,complete,complete,complete,not in sweep,missing
+decode_heavy_in128_out512,32.0,complete,complete,complete,complete,complete,complete,missing,missing
+decode_heavy_in128_out512,48.0,complete,complete,complete,complete,complete,complete,missing,not in sweep
+decode_heavy_in128_out512,64.0,complete,complete,complete,complete,complete,complete,not in sweep,missing
+decode_heavy_in128_out512,96.0,complete,complete,complete,complete,complete,complete,not in sweep,missing
+decode_heavy_in128_out512,128.0,complete,complete,complete,complete,complete,complete,missing,missing
+prefill_heavy_in2048_out128,4.0,complete,complete,complete,not in sweep,not in sweep,not in sweep,not in sweep,missing
+prefill_heavy_in2048_out128,8.0,complete,complete,complete,complete,complete,complete,not in sweep,not in sweep
+prefill_heavy_in2048_out128,16.0,complete,complete,complete,complete,complete,complete,not in sweep,missing
+prefill_heavy_in2048_out128,24.0,not in sweep,not in sweep,not in sweep,complete,complete,complete,not in sweep,not in sweep
+prefill_heavy_in2048_out128,32.0,complete,complete,complete,complete,complete,complete,missing,missing
+prefill_heavy_in2048_out128,48.0,complete,complete,complete,complete,complete,complete,complete,not in sweep
+prefill_heavy_in2048_out128,64.0,complete,complete,complete,missing,missing,missing,not in sweep,missing
+prefill_heavy_in2048_out128,96.0,complete,complete,complete,missing,missing,missing,not in sweep,missing
+prefill_heavy_in2048_out128,128.0,complete,complete,complete,missing,missing,missing,missing,missing
