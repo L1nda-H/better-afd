@@ -3,8 +3,9 @@
 # from kernel_tuning.yaml (afd_both): mla_splits plus tuned fused-MoE tiles, so
 # only the transport differs between variants of one split:
 #   <split>_dc_base     [dispatch_combine, mla_splits]
-#   <split>_dc_mailbox  + dc_mailbox (contiguous FFN receive, double buffers)
-#   <split>_dc_fused    + dc_fused_kernels (fused Attention pack/combine kernels)
+#   <split>_dc_fused    + dc_mailbox (contiguous FFN receive, double buffers)
+#                       + dc_fused_kernels (fused Attention pack/combine kernels)
+# dc_mailbox and dc_fused_kernels are one step: registry.py rejects either alone.
 # Capacities match ffn_split.yaml. a1_f3 has no tuned MoE file for its 22/21
 # local experts (vLLM falls back to defaults); a2_f2 uses the E=32 file.
 #
@@ -13,7 +14,7 @@
 # digest are part of experiment identity, so "skip completed case" never
 # mixes variants. Editing any optimizations/*.py|*.cu changes every digest.
 #
-#   python3 benchmarks/serve.py --config benchmarks/configs/dc_overlays.yaml --system a1_f3_dc_mailbox --dry-run
+#   python3 benchmarks/serve.py --config benchmarks/configs/dc_overlays.yaml --system a1_f3_dc_fused --dry-run
 model: deepseek-ai/DeepSeek-V2-Lite
 precision: bf16
 seed: 42
@@ -111,12 +112,6 @@ systems:
       optimizations: [dispatch_combine, mla_splits]
     server: *a1_f3_server
 
-  a1_f3_dc_mailbox:
-    system:
-      <<: *a1_f3
-      optimizations: [dispatch_combine, mla_splits, dc_mailbox]
-    server: *a1_f3_server
-
   a1_f3_dc_fused:
     system:
       <<: *a1_f3
@@ -127,12 +122,6 @@ systems:
     system:
       <<: *a2_f2
       optimizations: [dispatch_combine, mla_splits]
-    server: *a2_f2_server
-
-  a2_f2_dc_mailbox:
-    system:
-      <<: *a2_f2
-      optimizations: [dispatch_combine, mla_splits, dc_mailbox]
     server: *a2_f2_server
 
   a2_f2_dc_fused:
