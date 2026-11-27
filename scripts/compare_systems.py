@@ -17,9 +17,17 @@ identical-request check), so numbers match the baseline comparison. Writes to -o
                    capacity per SLO, each also as a ratio to the reference
   coverage.csv     workload x rate x system: complete, failed requests, incomplete, missing (in
                    that system's sweep but not run) or not in sweep
-  correctness.csv  per shared point: identical requests and output agreement with the reference
+  correctness.csv  per shared point: identical requests and output agreement with the reference;
+                   with --noise, also the run-to-run floor and the mismatch beyond it
+  noise.csv        (--noise) agreement between two runs of the same system, per shared point
+  probe.csv        (--probe) per-token logprob agreement from scripts/logprob_probe.py
   sources.json     each label's folder and the settings that identify it (from server/config.yaml)
 Needs only the serving env (PyYAML); no GPUs.
+
+Greedy outputs on random-token prompts are full of near-ties, so even one system run twice
+agrees on only ~80% of requests. --noise A B (two folders of the same system and code) measures
+that floor; read exact_frac against noise_floor, not against 1. --probe DIR adds the direct
+check: logprob differences from runs/logprob-probe/<label>.json against --probe-reference.
 """
 import argparse
 import csv
@@ -33,6 +41,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compare import (MIN_REQUESTS, SLOS, cases, compare_text, mean_point, saturated,  # noqa: E402
                      slo_capacity)
+from logprob_probe import compare_pair  # noqa: E402
 
 RUNS_ROOT = Path("/global/cfs/cdirs/m4999/team11/runs")
 CASE = re.compile(r"^(?P<w>[a-z_]+_in\d+_out\d+)_r(?P<r>[\d.]+)_n(?P<n>\d+)_repeat(?P<k>\d+)__")
@@ -190,6 +199,79 @@ def show(rows, reference, coverage_rows, systems):
         print(f"  {w:14} r{r:<5g} {label:22} {state}")
 
 
+def noise_rows(pairs, runs_root, n):
+    """Exact-match between two runs of one system, at every point both have."""
+    rows = []
+    for a_src, b_src in pairs:
+        a, b = resolve(a_src, runs_root), resolve(b_src, runs_root)
+        ia, ib = identity(a), identity(b)
+        if (ia.get("system"), ia.get("options")) != (ib.get("system"), ib.get("options")):
+            print(f"Warning: --noise {a_src} {b_src}: settings differ; not a same-system pair", file=sys.stderr)
+        ca, cb = cases(a, n), cases(b, n)
+        for key in sorted(set(ca) & set(cb)):
+            row = compare_text(key, ca[key][min(ca[key])], cb[key][min(cb[key])])
+            rows.append(dict(pair=f"{a.name} | {b.name}", folder_a=str(a), folder_b=str(b), **row))
+        if not set(ca) & set(cb):
+            print(f"Warning: --noise {a_src} {b_src}: no shared full-size points", file=sys.stderr)
+    return rows
+
+
+def noise_floor(rows, workload, rate):
+    """(floor, where from): this point, else this workload, else all pairs."""
+    for scope, match in (("point", lambda r: (r["workload"], r["rate"]) == (workload, rate)),
+                         ("workload", lambda r: r["workload"] == workload), ("all", lambda r: True)):
+        fracs = [r["exact_frac"] for r in rows if match(r)]
+        if fracs:
+            return sum(fracs) / len(fracs), scope
+    return None, None
+
+
+def probe_rows(probe_dir, labels, reference):
+    """logprob_probe.compare_pair for every label with a probe file."""
+    def load(label):
+        path = probe_dir / f"{label}.json"
+        return json.loads(path.read_text()) if path.exists() else None
+    ref = load(reference)
+    if ref is None:
+        print(f"Warning: --probe: no {probe_dir / (reference + '.json')}", file=sys.stderr)
+        return []
+    rows = []
+    for label in labels:
+        run = load(label)
+        if label == reference or run is None:
+            continue
+        rows.append(dict(system=label, probe_reference=reference, errors=len(run["errors"]),
+                         **compare_pair(ref, run)))
+    return rows
+
+
+def show_correctness(correctness, noise, probe, systems, reference):
+    if not correctness:
+        return
+    print(f"\nOutput agreement with {reference} (exact-match fraction of requests, mean over shared points)")
+    if noise:
+        fracs = [r["exact_frac"] for r in noise]
+        print(f"  run-to-run floor (same system twice, {len(noise)} points): "
+              f"{sum(fracs) / len(fracs):.3f}  (range {min(fracs):.3f}-{max(fracs):.3f})")
+    for label in systems:
+        rs = [r for r in correctness if r["system"] == label]
+        if not rs:
+            continue
+        line = f"  {label:22} {sum(r['exact_frac'] for r in rs) / len(rs):.3f} over {len(rs):2} points"
+        if noise:
+            borrowed = sum(r["noise_floor_from"] != "point" for r in rs)
+            line += f"   beyond floor {sum(r['excess_mismatch'] for r in rs) / len(rs):+.3f}"
+            line += f"  ({borrowed} points use a floor measured elsewhere)" if borrowed else ""
+        print(line)
+    if probe:
+        print(f"\nLogprob probe vs {probe[0]['probe_reference']} (|dlogprob| on teacher-forced tokens; "
+              "flip gap = largest reference top1-top2 margin where the argmax changes)")
+        for r in probe:
+            print(f"  {r['system']:22} mean {r['lp_mean']:.4f}  p99 {r['lp_p99']:.4f}  max {r['lp_max']:.4f}  "
+                  f"top1 {r['top1_agree']:.4f}  flip gap {r['flip_gap_max']:.3f}  greedy same {r['gen_same']}"
+                  + (f"  ({r['errors']} probe errors)" if r["errors"] else ""))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("systems", nargs="+", metavar="LABEL=SOURCE")
@@ -199,6 +281,12 @@ def main():
                     help="Use only cases of this size (default 2000; 0 = all but pilots)")
     ap.add_argument("--runs-root", type=Path, default=RUNS_ROOT,
                     help=f"Base for relative SOURCE folders (default {RUNS_ROOT})")
+    ap.add_argument("--noise", nargs=2, action="append", default=[], metavar=("SOURCE_A", "SOURCE_B"),
+                    help="Two runs of the same system and code: the exact-match noise floor (repeatable)")
+    ap.add_argument("--probe", type=Path, metavar="DIR",
+                    help="Folder of scripts/logprob_probe.py results named <label>.json")
+    ap.add_argument("--probe-reference", default="colocated",
+                    help="Probe file every system is compared with (default colocated, the plain model)")
     a = ap.parse_args()
     systems = parse_systems(a.systems, a.runs_root)
     reference = a.reference or next(iter(systems))
@@ -228,6 +316,12 @@ def main():
         for key in sorted(set(cs) & set(found[reference])):
             row = compare_text(key, cs[key][min(cs[key])], found[reference][key][min(found[reference][key])])
             correctness.append(dict(system=label, reference=reference, **row))
+    noise = noise_rows(a.noise, a.runs_root, n)
+    if noise:
+        for row in correctness:
+            floor, scope = noise_floor(noise, row["workload"], row["rate"])
+            row.update(noise_floor=floor, noise_floor_from=scope, excess_mismatch=floor - row["exact_frac"])
+    probe = probe_rows(a.probe, systems, a.probe_reference) if a.probe else []
 
     rows = summarize(points, systems, reference)
     coverage_rows = coverage(systems, n)
@@ -236,17 +330,21 @@ def main():
     write(a.output_dir / "summary.csv", rows)
     write(a.output_dir / "coverage.csv", coverage_rows)
     write(a.output_dir / "correctness.csv", correctness)
+    write(a.output_dir / "noise.csv", noise)
+    write(a.output_dir / "probe.csv", probe)
     (a.output_dir / "sources.json").write_text(json.dumps(
         {"reference": reference, "num_requests": n,
          "systems": {label: identity(folder) for label, folder in systems.items()}}, indent=2) + "\n")
 
     show(rows, reference, coverage_rows, systems)
+    show_correctness(correctness, noise, probe, systems, reference)
     mismatched = [c for c in correctness if not c["identical_requests"]]
     if mismatched:
         print(f"\nWARNING: {len(mismatched)} points did not get identical requests to {reference}:")
         for c in mismatched:
             print(f"  {c['system']} {c['workload']} r{c['rate']:g}")
-    print(f"\nWrote {a.output_dir}/points.csv, summary.csv, coverage.csv, correctness.csv, sources.json")
+    extra = "".join(f", {name}" for name, rows in (("noise.csv", noise), ("probe.csv", probe)) if rows)
+    print(f"\nWrote {a.output_dir}/points.csv, summary.csv, coverage.csv, correctness.csv{extra}, sources.json")
 
 
 if __name__ == "__main__":
