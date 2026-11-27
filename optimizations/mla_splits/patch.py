@@ -36,7 +36,11 @@ def install():
     if _installed:
         return
     from vllm import envs
+    from vllm.logger import init_logger
     from vllm.v1.attention.backends.mla import triton_mla as tm
+
+    logger = init_logger("vllm.mla_splits")
+    _logged = set()
 
     original_compute = tm._compute_num_kv_splits
     original_forward = tm.TritonMLAImpl.forward_mqa
@@ -49,7 +53,12 @@ def install():
             return default
         if _reserved is None:  # workspace not sized through the builder (e.g. tests)
             return default
-        return splits_for(batch, _reserved)
+        splits = splits_for(batch, _reserved)
+        if batch not in _logged:  # once per batch size, i.e. per captured graph
+            _logged.add(batch)
+            logger.info("mla_splits: decode batch %d -> %d KV splits (vLLM default %d)",
+                        batch, splits, default)
+        return splits
 
     @functools.wraps(original_forward)
     def forward_mqa(self, q, *args, **kwargs):
@@ -75,3 +84,4 @@ def install():
     tm.TritonMLAImpl.forward_mqa = forward_mqa
     tm.TritonMLAMetadataBuilder._reserve_attn_logits_workspace = reserve
     _installed = True
+    logger.info("mla_splits: installed batch-aware TRITON_MLA split count")
