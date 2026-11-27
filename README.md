@@ -1,6 +1,12 @@
 # better-afd
 
-Matched serving baseline on one Perlmutter A100 80 GB node (4 GPUs):
+Team 11's attention–FFN disaggregation (AFD) project: serving DeepSeek-V2-Lite
+on vLLM with the attention and FFN (MoE expert) layers on separate GPUs, and
+optimizing that split. Everything is measured against a matched baseline,
+described first below; the optimizations and sweeps built on it are in
+[Beyond the baseline](#beyond-the-baseline).
+
+The baseline runs on one Perlmutter A100 80 GB node (4 GPUs):
 **colocated** vLLM vs **attention–FFN disaggregation (AFD)** with dual-batch
 overlap (DBO) off and on. All three systems get identical requests and arrival
 times, so their throughput/latency curves can be compared point by point.
@@ -22,8 +28,7 @@ don't edit it, or your results won't line up with everyone else's.
 
 The baseline is complete: all three systems' data is in
 `/global/cfs/cdirs/m4999/team11/runs/baseline/`. Steps 1–6 below are how it
-was produced, and still work for rerunning a system. The optimizations and
-sweeps built on it are listed in [Beyond the baseline](#beyond-the-baseline).
+was produced, and still work for rerunning a system.
 
 ## Who does what
 
@@ -202,8 +207,9 @@ Data goes to a matching folder under the shared `runs/`:
 | dispatch_combine transport overlays | `dc_overlays.yaml` | (run with `benchmarks/serve.py` / `scripts/client.sh`) | `runs/dc-overlays/` |
 | Two-node AFD baseline | `multinode.yaml` | | `runs/multinode-baseline/` |
 
-To compare any set of systems, use `scripts/compare.py` (two systems) or
-`scripts/plot_comparison.py LABEL=DIR ...` (figures). For Nsight profiles,
+To compare two systems point by point, use
+`scripts/compare.py <experiment_a> <experiment_b> -o <dir>`. The baseline
+figures come from `scripts/plot_comparison.py <colocated_dir> <afd_dir> <afd_dbo_dir> -o <dir>`. For Nsight profiles,
 start the server with `AFD_PROFILE=1 bash scripts/server.sh ...` and analyze the
 reports with `scripts/analyze_profile.py`.
 
@@ -214,7 +220,7 @@ reports with `scripts/analyze_profile.py`.
 | `benchmarks/configs/baseline.yaml` | The benchmark spec: shared settings plus the three `systems:` |
 | `benchmarks/configs/*.yaml` | Sweeps on top of the baseline (see [Beyond the baseline](#beyond-the-baseline)) |
 | `scripts/run_baseline.sh` | Batch job: run one or more systems (step 4) |
-| `scripts/collect_results.sh` | Check completeness and copy small records for git (step 5) |
+| `scripts/collect_results.sh` | Check completeness and copy small records to inspect locally (step 5) |
 | `scripts/compare_baseline.sh` | Plots and tables for all three systems (step 6) |
 | `scripts/server.sh`, `benchmarks/serve.py` | Launch one system's vLLM server(s) from the YAML |
 | `scripts/client.sh`, `benchmarks/run_benchmark.py` | Generate requests and record results |
