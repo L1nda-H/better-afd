@@ -3,7 +3,7 @@
 #SBATCH -C gpu&hbm80g
 #SBATCH --gpus-per-node 4
 #SBATCH -q regular
-#SBATCH -t 05:00:00
+#SBATCH -t 06:30:00
 #SBATCH -A m4999
 #SBATCH -J afd-ablation
 #SBATCH -o results/run_ablation-%j.out
@@ -12,7 +12,7 @@
 # each system, start the server once, run every workload, stop the server.
 #
 #   sbatch -q debug -t 00:30:00 scripts/run_ablation.sh --pilot dc_both
-#   sbatch scripts/run_ablation.sh                  # dc dc_splits dc_both, ~1.3 h each
+#   sbatch scripts/run_ablation.sh                  # dc dc_splits dc_both dc_fused, ~1.3 h each
 #   sbatch scripts/run_ablation.sh dc_splits        # some systems
 #
 # Submit from the repo root. Completed points are skipped, so resubmitting
@@ -22,7 +22,7 @@ REPO_ROOT="${SLURM_SUBMIT_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." &&
 cd "$REPO_ROOT"
 
 CONFIG=benchmarks/configs/ablation.yaml
-ALL_SYSTEMS=(dc dc_splits dc_both)
+ALL_SYSTEMS=(dc dc_splits dc_both dc_fused)
 
 # Every workload at every rate in the config (the baseline grid).
 WORKLOADS=(chat prefill_heavy decode_heavy)
@@ -33,7 +33,7 @@ systems=()
 for arg in "$@"; do
   case "$arg" in
     --pilot) pilot=1 ;;
-    dc|dc_splits|dc_both) systems+=("$arg") ;;
+    dc|dc_splits|dc_both|dc_fused) systems+=("$arg") ;;
     *) echo "Unknown argument: $arg (systems: ${ALL_SYSTEMS[*]})" >&2; exit 2 ;;
   esac
 done

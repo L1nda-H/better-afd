@@ -5,8 +5,8 @@
 #   dc         dispatch_combine connector
 #   dc_splits  + mla_splits (batch-aware MLA decode split count)
 #   dc_both    + tuned fused-MoE tiles
-# dc_fused (+ dc_mailbox and dc_fused_kernels, always together) joins once its
-# code is on GitHub.
+#   dc_fused   + dc_mailbox and dc_fused_kernels (one step; registry.py rejects
+#              either alone)
 #
 # Same workloads, rates and request count as baseline.yaml, all with one code
 # version, so scripts/compare_systems.py lines every step up point for point.
@@ -14,7 +14,7 @@
 # digest and skipped rates, so they are not reused here.
 #
 #   sbatch -q debug -t 00:30:00 scripts/run_ablation.sh --pilot dc_both
-#   sbatch scripts/run_ablation.sh                     # dc dc_splits dc_both
+#   sbatch scripts/run_ablation.sh                     # dc dc_splits dc_both dc_fused
 #   python3 benchmarks/run_benchmark.py --config benchmarks/configs/ablation.yaml --system dc_both --dry-run
 model: deepseek-ai/DeepSeek-V2-Lite
 precision: bf16
@@ -107,9 +107,17 @@ systems:
   # + tuned fused-MoE tiles (= kernel_tuning.yaml afd_both)
   dc_both:
     system: *dc_splits
-    server:
+    server: &dc_both_server
       <<: *afd_server
       env: *tuned_moe
+
+  # + mailbox transport and fused Attention pack/combine kernels
+  #   (= dc_overlays.yaml a2_f2_dc_fused)
+  dc_fused:
+    system:
+      <<: *dc_splits
+      optimizations: [dispatch_combine, mla_splits, dc_mailbox, dc_fused_kernels]
+    server: *dc_both_server
 
 client:
   output_dir: /global/cfs/cdirs/m4999/team11/runs/ablation

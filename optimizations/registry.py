@@ -12,6 +12,9 @@ def selected(config):
                           "dc_fused_kernels"}
     if unknown:
         raise ValueError(f"Unknown optimizations: {sorted(unknown)}")
+    # One step: only the pair has been measured, so neither may be used alone.
+    if ("dc_mailbox" in names) != ("dc_fused_kernels" in names):
+        raise ValueError("dc_mailbox and dc_fused_kernels must be selected together")
     return names
 
 
