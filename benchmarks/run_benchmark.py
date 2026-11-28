@@ -323,6 +323,10 @@ async def main_async(args):
                                    if float(rate) in selected_rates]
         if {float(rate) for rate in config["request_rates"]} != selected_rates:
             raise ValueError("Unknown --request-rate")
+    if args.repeats is not None:
+        if args.repeats < 1:
+            raise ValueError("--repeats must be >= 1")
+        config["repeats"] = args.repeats  # case folders are per repeat; the experiment is unchanged
     if args.pilot:
         config.update(num_requests=min(5, config["num_requests"]),
                       warmup_requests=min(2, config["warmup_requests"]), repeats=1,
@@ -411,6 +415,8 @@ def main():
     parser.add_argument("--workload", action="append", help="Select workload; may be repeated")
     parser.add_argument("--request-rate", action="append", type=float,
                         help="Select offered request rate; may be repeated")
+    parser.add_argument("--repeats", type=int,
+                        help="Override the config's repeats (runs repeat1..N; done ones are skipped)")
     parser.add_argument("--pilot", action="store_true", help="First selected workload/rate, 5 requests, 1 repeat")
     parser.add_argument("--dry-run", action="store_true", help="Validate config and print case count; no network/model load")
     args = parser.parse_args()

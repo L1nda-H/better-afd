@@ -15,6 +15,7 @@
 #   sbatch scripts/run_expert_batching.sh                       # all timing systems
 #   sbatch scripts/run_expert_batching.sh a2_f2_eb_wait200      # some systems
 #   sbatch -q debug -t 00:30:00 scripts/run_expert_batching.sh --pilot a2_f2_eb_lockstep a2_f2_eb_wait50_stats
+#   sbatch scripts/run_expert_batching.sh --repeats 3 --point prefill_heavy:48 --point chat:160 a2_f2_eb_tok1024
 #
 # Submit from the repo root. Completed points are skipped, so resubmitting
 # after a timeout resumes.
@@ -44,15 +45,30 @@ WORKLOADS=(prefill_heavy chat decode_heavy)
 
 umask 002
 pilot=0
+repeats=()
+points=()
 systems=()
-for arg in "$@"; do
+while [[ $# -gt 0 ]]; do
+  arg=$1; shift
   case "$arg" in
     --pilot) pilot=1 ;;
+    --repeats) [[ $# -gt 0 ]] || { echo "--repeats needs a count" >&2; exit 2; }; repeats=(--repeats "$1"); shift ;;
+    --point) [[ ${1:-} == *:* ]] || { echo "--point needs workload:rate" >&2; exit 2; }; points+=("$1"); shift ;;
     *)
       if [[ " ${ALL_SYSTEMS[*]} ${EXTRA_SYSTEMS[*]} " == *" $arg "* ]]; then systems+=("$arg")
       else echo "Unknown argument: $arg (systems: ${ALL_SYSTEMS[*]} ${EXTRA_SYSTEMS[*]})" >&2; exit 2; fi ;;
   esac
 done
+# --point workload:rate (repeatable) replaces the default workloads and rates.
+if [[ ${#points[@]} -gt 0 ]]; then
+  RATES=()
+  WORKLOADS=()
+  for point in "${points[@]}"; do
+    workload=${point%%:*}
+    [[ -n "${RATES[$workload]:-}" ]] || WORKLOADS+=("$workload")
+    RATES[$workload]="${RATES[$workload]:-} ${point#*:}"
+  done
+fi
 [[ ${#systems[@]} -gt 0 ]] || systems=("${ALL_SYSTEMS[@]}")
 [[ -n "${SLURM_JOB_ID:-}" ]] || { echo "Run inside a GPU allocation (sbatch or salloc)" >&2; exit 1; }
 
@@ -76,7 +92,7 @@ run_system() {
   python3 benchmarks/serve.py --config "$CONFIG" --system "$system" &
   server_pid=$!
   for workload in "${WORKLOADS[@]}"; do
-    local args=(--config "$CONFIG" --system "$system" --server-pid "$server_pid" --workload "$workload")
+    local args=(--config "$CONFIG" --system "$system" --server-pid "$server_pid" --workload "$workload" "${repeats[@]}")
     if [[ $pilot -eq 1 ]]; then
       args+=(--pilot)
     else
