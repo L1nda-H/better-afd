@@ -388,8 +388,12 @@ async def main_async(args):
         if server_state and ((current_server.get("hostname"), current_server["pid"])
                              != (server_state.get("hostname"), server_state["pid"])):
             raise RuntimeError("Server restarted during the benchmark; start a fresh client run")
-        # Close the connection pool before preparing the next case.
-        connector = aiohttp.TCPConnector(limit=0)
+        # Close the connection pool before preparing the next case. Drop idle
+        # connections before the server does: vLLM closes them after
+        # VLLM_HTTP_TIMEOUT_KEEP_ALIVE (5 s), and aiohttp's default 15 s lets a
+        # request go out on a connection the server is closing, which fails with
+        # ServerDisconnectedError <1 ms after send (mostly at low request rates).
+        connector = aiohttp.TCPConnector(limit=0, keepalive_timeout=2.0)
         async with aiohttp.ClientSession(connector=connector) as session:
             await wait_ready(session, args.base_url, args.served_model, args.ready_timeout)
             ok = await run_case(session, args, config, workload, rate, repeat,
