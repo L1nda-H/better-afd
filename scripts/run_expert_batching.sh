@@ -13,7 +13,7 @@
 # rates, stop the server.
 #
 #   sbatch scripts/run_expert_batching.sh                       # all timing systems
-#   sbatch scripts/run_expert_batching.sh a2_f2_eb_wait50       # some systems
+#   sbatch scripts/run_expert_batching.sh a2_f2_eb_wait200      # some systems
 #   sbatch -q debug -t 00:30:00 scripts/run_expert_batching.sh --pilot a2_f2_eb_lockstep a2_f2_eb_wait50_stats
 #
 # Submit from the repo root. Completed points are skipped, so resubmitting
@@ -23,9 +23,12 @@ REPO_ROOT="${SLURM_SUBMIT_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." &&
 cd "$REPO_ROOT"
 
 CONFIG=benchmarks/configs/expert_batching.yaml
-ALL_SYSTEMS=(a2_f2_eb_lockstep a2_f2_eb_wait0 a2_f2_eb_wait50 a2_f2_eb_wait200
-             a2_f2_eb_wait1000 a2_f2_eb_tok1024 a2_f2_eb_tok2048)
-EXTRA_SYSTEMS=(a2_f2_eb_wait50_stats a2_f2_eb_wait200_stats a2_f2_eb_wait1000_stats)  # diagnostic; only when named
+ALL_SYSTEMS=(a2_f2_eb_lockstep a2_f2_eb_wait0 a2_f2_eb_wait200 a2_f2_eb_wait1000
+             a2_f2_eb_tok1024 a2_f2_eb_tok2048)
+# Only when named. wait50 left the default sweep: the stats pilots showed the
+# two Attention sources usually arrive 200 us-1 ms apart, so wait50 splits ~97%
+# of passes and behaves like wait0. The *_stats systems are diagnostics.
+EXTRA_SYSTEMS=(a2_f2_eb_wait50 a2_f2_eb_wait50_stats a2_f2_eb_wait200_stats a2_f2_eb_wait1000_stats)
 
 # Waves act on eager (prefill/mixed) steps, so prefill_heavy gets a moderate
 # and a saturation point (kernel ablation: 48 saturates a2_f2); chat likewise.
