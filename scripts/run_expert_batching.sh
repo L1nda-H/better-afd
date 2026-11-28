@@ -27,8 +27,9 @@ ALL_SYSTEMS=(a2_f2_eb_lockstep a2_f2_eb_wait0 a2_f2_eb_wait200 a2_f2_eb_wait1000
              a2_f2_eb_tok1024 a2_f2_eb_tok2048)
 # Only when named. wait50 left the default sweep: the stats pilots showed the
 # two Attention sources usually arrive 200 us-1 ms apart, so wait50 splits ~97%
-# of passes and behaves like wait0. The *_stats systems are diagnostics.
-EXTRA_SYSTEMS=(a2_f2_eb_wait50 a2_f2_eb_wait50_stats a2_f2_eb_wait200_stats a2_f2_eb_wait1000_stats)
+# of passes and behaves like wait0. The *_stats systems are diagnostics;
+# a2_f2_dc_base is the lockstep reference.
+EXTRA_SYSTEMS=(a2_f2_dc_base a2_f2_eb_wait50 a2_f2_eb_wait50_stats a2_f2_eb_wait200_stats a2_f2_eb_wait1000_stats)
 
 # Waves act on eager (prefill/mixed) steps, so prefill_heavy gets a moderate
 # and a saturation point (kernel ablation: 48 saturates a2_f2); chat likewise.
