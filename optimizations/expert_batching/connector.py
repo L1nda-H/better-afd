@@ -2,7 +2,7 @@
 """dispatch_combine's connector with the expert-batching transport swapped in."""
 from optimizations.dispatch_combine.connector import GpuM2NAFDConnector
 from optimizations.expert_batching.options import BatchingOptions
-from optimizations.expert_batching.transport import BatchingTransport
+from optimizations.expert_batching.transport import BatchingTransport, logger
 
 
 class ExpertBatchingConnector(GpuM2NAFDConnector):
@@ -18,4 +18,6 @@ class ExpertBatchingConnector(GpuM2NAFDConnector):
             raise RuntimeError("expert_batching must replace the transport before initialization")
         # The base constructor only builds an inert IpcTransport (no GPU state).
         self.ipc = BatchingTransport(self, self.extra_info)
-        self.logger.info("expert_batching options: %s", self.extra_info)
+        # self.logger is dispatch_combine's optimizations.* logger, which vLLM
+        # never wires to a handler; use the vllm.expert_batching one.
+        logger.info("expert_batching options: %s", self.extra_info)
