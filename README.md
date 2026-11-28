@@ -207,6 +207,16 @@ Data goes to a matching folder under the shared `runs/`:
 | End-to-end effect of the kernel tunings | `kernel_tuning.yaml` | `scripts/run_kernel_ablation.sh` | `runs/kernel-tuning/` |
 | dispatch_combine transport overlays | `dc_overlays.yaml` | (run with `benchmarks/serve.py` / `scripts/client.sh`) | `runs/dc-overlays/` |
 | Two-node AFD baseline | `multinode.yaml` | | `runs/multinode-baseline/` |
+| FFN expert batching (wave policies vs lockstep, 2A/2F) | `expert_batching.yaml` | `scripts/run_expert_batching.sh` | `runs/expert-batching/` |
+
+**Expert batching result** (2A/2F, one repeat per point): the recommended
+setting is `tok1024` (`mode: threshold, max_waves: 2, max_wait_us: 1000,
+min_tokens: 1024`). It gives +27% tok/s and −42% TTFT p50 at prefill_heavy
+r48 (saturated), +6% tok/s at chat r160, −23% TTFT p50 at prefill_heavy r16,
+and no change at decode_heavy r128. Lockstep matches plain `dispatch_combine`
+within 0.6% tok/s, so the overlay costs nothing when waves don't help. Limits
+and the full table are in
+[`optimizations/expert_batching/README.md`](optimizations/expert_batching/README.md#results).
 
 To compare two systems point by point, use
 `scripts/compare.py <experiment_a> <experiment_b> -o <dir>`. The baseline

@@ -10,8 +10,10 @@
 #                        (wait 1000 us as the fallback)
 #   a2_f2_eb_wait<N>_stats  wait<N> (50, 200, 1000) + per-wave stats in the FFN log (diagnostic;
 #                        host sync every 50 steps, so not a timing point)
+#   a2_f2_eb_<policy>_graphs  tok1024 / wait200 with in_graphs: true (waves in
+#                        CUDA-graph decode too)
 # Waves apply to eager steps only (prefill/mixed batches); CUDA-graph decode
-# stays lockstep (in_graphs: false). With 2 Attention ranks, 2 waves is the
+# stays lockstep (in_graphs: false) except in the *_graphs systems. With 2 Attention ranks, 2 waves is the
 # most that can ever be non-empty. Knobs: optimizations/expert_batching/options.py.
 #
 #   python3 benchmarks/serve.py --config benchmarks/configs/expert_batching.yaml --system a2_f2_eb_wait50 --dry-run
@@ -167,6 +169,30 @@ systems:
           max_wait_us: 1000
           min_tokens: 2048
     server: *a2_f2_server
+  # Graph decode: same policies with waves also in CUDA-graph decode steps.
+  a2_f2_eb_tok1024_graphs:
+    system:
+      <<: *a2_f2
+      connector_options:
+        connector_extra_config:
+          mode: threshold
+          max_waves: 2
+          max_wait_us: 1000
+          min_tokens: 1024
+          in_graphs: true
+    server: *a2_f2_server
+
+  a2_f2_eb_wait200_graphs:
+    system:
+      <<: *a2_f2
+      connector_options:
+        connector_extra_config:
+          mode: threshold
+          max_waves: 2
+          max_wait_us: 200
+          in_graphs: true
+    server: *a2_f2_server
+
   a2_f2_eb_wait50_stats:
     system:
       <<: *a2_f2
