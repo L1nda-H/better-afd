@@ -34,7 +34,7 @@ from optimizations.dispatch_combine.ipc import IpcRows, IpcTransport
 from optimizations.expert_batching.options import MAX_WAVES
 
 STAT_FIELDS = 4  # batching.cu: passes, sources, rows, timer fires
-logger = init_logger(__name__)
+logger = init_logger("vllm.expert_batching")  # vLLM only wires handlers under vllm.*
 
 # dispatch_combine methods this class relies on or overrides; a contract change
 # there must fail loudly instead of mixing protocols.
