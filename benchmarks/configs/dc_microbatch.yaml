@@ -1,0 +1,81 @@
+# Matched eager BF16 pilot for per-layer two-chunk dispatch on one 4-GPU node.
+# Start each system separately; benchmark the same workload and rates for both.
+model: deepseek-ai/DeepSeek-V2-Lite
+precision: bf16
+seed: 42
+total_gpus: 4
+
+workloads:
+  - name: decode_heavy
+    input_len: 128
+    output_len: 512
+
+num_requests: 600
+warmup_requests: 5
+request_rates: [16, 128]
+repeats: 2
+streaming: true
+
+server:
+  model_path: ${MODEL_PATH}
+  host: 127.0.0.1
+  port: 8000
+  ffn_port: 8001
+  env:
+    VLLM_USE_V2_MODEL_RUNNER: "1"
+    VLLM_USE_FLASHINFER_SAMPLER: "0"
+    HF_HUB_OFFLINE: "1"
+    TRITON_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/triton
+    TORCHINDUCTOR_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/torchinductor
+    VLLM_CACHE_ROOT: /tmp/$USER-afd-$SLURM_JOB_ID/vllm
+  options:
+    max_model_len: 4096
+    gpu_memory_utilization: 0.85
+    enable_expert_parallel: true
+    enforce_eager: true
+    compilation_config:
+      mode: 0
+      cudagraph_mode: NONE
+    enable_dbo: false
+    enable_prefix_caching: false
+    api_server_count: 4
+    async_scheduling: true
+    trust_remote_code: true
+
+x-placement: &placement
+  type: afd
+  plugin_source: ${AFD_WORK}/deps/afd-plugin
+  attention_gpus: 2
+  ffn_gpus: 2
+  attention_data_parallel_size: 2
+  ffn_data_parallel_size: 2
+  connector_host: 127.0.0.1
+  connector_port: 6269
+
+x-role-options: &role_options
+  attention_options:
+    max_num_seqs: 512
+    max_num_batched_tokens: 4096
+    data_parallel_rpc_port: 29550
+  ffn_options:
+    max_num_seqs: 512
+    max_num_batched_tokens: 4096
+    data_parallel_rpc_port: 29560
+
+systems:
+  dc_baseline:
+    system:
+      <<: *placement
+      optimizations: [dispatch_combine]
+    server: *role_options
+  dc_microbatch:
+    system:
+      <<: *placement
+      optimizations: [dispatch_combine, dc_microbatch]
+    server: *role_options
+
+client:
+  output_dir: results/dc_microbatch
+  require_server_manifest: true
+  ready_timeout_s: 300
+  request_timeout_s: 300
