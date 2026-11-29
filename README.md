@@ -209,7 +209,7 @@ Data goes to a matching folder under the shared `runs/`:
 | Two-node AFD baseline | `multinode.yaml` | | `runs/multinode-baseline/` |
 | FFN expert batching (wave policies vs lockstep, 2A/2F) | `expert_batching.yaml` | `scripts/run_expert_batching.sh` | `runs/expert-batching/` |
 
-**Expert batching result** (2A/2F, 3 repeats per point): the recommended
+**Expert batching result** (2A/2F; figures are 3-repeat means): the recommended
 setting is `wait0` (`mode: threshold, max_waves: 2, max_wait_us: 0`). It gives
 +28% tok/s and −43% TTFT p50 at prefill_heavy r48 (saturated), +7% tok/s at
 chat r160, −26% TTFT p50 at prefill_heavy r16, and +2% tok/s at decode_heavy
