@@ -104,11 +104,13 @@ measured, firing wave 0 on the first arrival cost less than that wait. The
 one point not repeated is light-load chat r48, where all policies were within
 noise in the single-run sweep.
 
-Decode TTFT p50 is not a usable metric at decode_heavy r128. Lockstep's three
-repeats gave 1503, 896 and 241 ms (tok1024: 471, 275, 222; wait0: 173, 175,
-192). Each server's first decode run is slowest, so a single run mostly
-measures warm-up. The single-run sweep's "wait0 decode TTFT +49%" was this
-effect, not a property of wait0.
+Decode TTFT p50 is not a usable metric at decode_heavy r128: it swings by up
+to 6× between runs of the same system. Lockstep's three repeats gave 1503, 896
+and 241 ms (tok1024: 471, 275, 222; wait0: 173, 175, 192). In this decode-only
+run each server's first repeat was slowest, so part of the spread looks like
+warm-up. The single-run sweep's "wait0 decode TTFT +49%" (286 vs 192 ms) is
+well inside this spread, and wait0 was the lowest and steadiest of the three in
+the repeats.
 
 ### Full sweep (1 repeat per point)
 
@@ -127,7 +129,7 @@ runs to a new digest). % change vs lockstep:
 | chat r160 | wait0 | +6.2% | −22.7% | −8.9% |
 | | tok1024 | +6.0% | −24.2% | −8.4% |
 | | wait200 | +4.8% | −12.4% | −6.4% |
-| chat r48 | all | ±0.1% | within noise | within noise |
+| chat r48 | all | ±0.1% | ±3% | +5 to +6% (dc_base +3.9%: noise) |
 | decode_heavy r128 | all | −1.3 to +1.3% | (see note above) | within ±1% |
 
 Longer waits (wait200, wait1000) are strictly worse under load: they hold the
@@ -139,8 +141,8 @@ Checks:
 - `lockstep` vs plain `dispatch_combine` (`a2_f2_dc_base`): tok/s within
   0.6% and p50 latency within about 2.5% at every point, so the overlay adds
   no cost when it runs one wave.
-- Exact output match vs lockstep is 70–82% for every system, including
-  dc_base. That equals the same-system rerun noise floor, so waves don't
+- Exact output match vs lockstep (single-run sweep) is 70–82% for every
+  system, including dc_base. That equals the same-system rerun noise floor, so waves don't
   change outputs beyond the usual run-to-run nondeterminism. (This check
   can't rule out tiny numeric differences; only a logit comparison could.)
 - Lockstep's own p99 TTFT at chat r48 and prefill r16 is an outlier
@@ -156,8 +158,9 @@ source on ~97% of passes, which is why wait50 left the default sweep.
 ## Limits
 
 - **Helps eager steps only.** CUDA-graph decode runs one lockstep pass by
-  default, so decode_heavy is flat. `in_graphs: true` works but does not help
-  (see [Graph decode](#graph-decode)), so decode-bound workloads gain nothing.
+  default, so decode-heavy workloads gain little (+1.9% tok/s for wait0 at
+  decode_heavy r128, likely from its eager prefill steps). `in_graphs: true`
+  works but does not help (see [Graph decode](#graph-decode)).
 - Cannot stack with `dc_mailbox` / `dc_fused_kernels` (they replace the same
   transport).
 - At most 64 Attention ranks; waves only help with more than one Attention rank.
