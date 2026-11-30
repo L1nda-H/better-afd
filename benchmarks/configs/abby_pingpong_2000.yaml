@@ -1,0 +1,103 @@
+model: deepseek-ai/DeepSeek-V2-Lite
+precision: bf16
+seed: 42
+total_gpus: 4
+workloads:
+- name: prefill_heavy
+  input_len: 2048
+  output_len: 128
+- name: decode_heavy
+  input_len: 128
+  output_len: 512
+num_requests: 2000
+warmup_requests: 5
+request_rates:
+- 48
+- 128
+repeats: 2
+streaming: true
+server:
+  model_path: ${MODEL_PATH}
+  host: 127.0.0.1
+  port: 8000
+  ffn_port: 8001
+  env:
+    VLLM_USE_V2_MODEL_RUNNER: '1'
+    VLLM_USE_FLASHINFER_SAMPLER: '0'
+    HF_HUB_OFFLINE: '1'
+    TRITON_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/triton
+    TORCHINDUCTOR_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/torchinductor
+    VLLM_CACHE_ROOT: /tmp/$USER-afd-$SLURM_JOB_ID/vllm
+    VLLM_TUNED_CONFIG_FOLDER: ${AFD_REPO}/kernels/fused_moe_tuning/configs
+    AFD_HYBRID_STATS_STEPS: '5000'
+  options:
+    max_model_len: 4096
+    gpu_memory_utilization: 0.85
+    enable_expert_parallel: true
+    api_server_count: 4
+    async_scheduling: true
+    enforce_eager: false
+    compilation_config:
+      cudagraph_mode: FULL_DECODE_ONLY
+    trust_remote_code: true
+    enable_dbo: false
+    enable_prefix_caching: false
+x-a2-f2:
+  type: afd
+  plugin_source: ${AFD_WORK}/deps/afd-plugin
+  attention_gpus: 2
+  ffn_gpus: 2
+  attention_data_parallel_size: 2
+  ffn_data_parallel_size: 2
+  connector_host: 127.0.0.1
+  connector_port: 6269
+x-a2-f2-server: &id001
+  attention_options:
+    max_num_seqs: 512
+    max_num_batched_tokens: 4096
+    max_cudagraph_capture_size: 512
+    data_parallel_rpc_port: 29550
+  ffn_options:
+    max_num_seqs: 512
+    max_num_batched_tokens: 4096
+    max_cudagraph_capture_size: 512
+    data_parallel_rpc_port: 29560
+systems:
+  a2_f2_dc_fused:
+    system:
+      type: afd
+      plugin_source: ${AFD_WORK}/deps/afd-plugin
+      attention_gpus: 2
+      ffn_gpus: 2
+      attention_data_parallel_size: 2
+      ffn_data_parallel_size: 2
+      connector_host: 127.0.0.1
+      connector_port: 6269
+      optimizations:
+      - dispatch_combine
+      - mla_splits
+      - dc_mailbox
+      - dc_fused_kernels
+    server: *id001
+  a2_f2_pingpong:
+    system:
+      type: afd
+      plugin_source: ${AFD_WORK}/deps/afd-plugin
+      attention_gpus: 2
+      ffn_gpus: 2
+      attention_data_parallel_size: 2
+      ffn_data_parallel_size: 2
+      connector_host: 127.0.0.1
+      connector_port: 6269
+      optimizations:
+      - dispatch_combine
+      - mla_splits
+      - dc_mailbox
+      - dc_fused_kernels
+      - dc_pingpong
+    server: *id001
+client:
+  output_dir: /global/homes/a/ahkim89/better-afd-pingpong-2000-results
+  ready_timeout_s: 900
+  request_timeout_s: 900
+  require_server_manifest: true
