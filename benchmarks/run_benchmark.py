@@ -74,12 +74,53 @@ def stable_seed(seed, name):
     return int.from_bytes(hashlib.sha256(f"{seed}:{name}".encode()).digest()[:8], "big")
 
 
+DATASETS = ("synthetic_random_token_ids", "sharegpt")
+_TOKENIZER = None  # set by main_async; needed for text datasets
+_PROMPT_CACHE = {}  # sharegpt prompts, built before any HTTP traffic (see main_async)
+
+
+def dataset_of(workload):
+    return workload.get("dataset", "synthetic_random_token_ids")
+
+
+def sharegpt_prompts(config, workload, count, warmup):
+    """Real first-turn ShareGPT prompts, tokenized and cut to exactly input_len
+    tokens (shorter prompts are skipped), in a seeded order independent of
+    system, rate and repeat. Speculative decoding needs real text: n-gram drafts
+    on random token IDs measure nothing."""
+    key = (workload["name"], workload["input_len"], count, warmup, config["seed"])
+    if key in _PROMPT_CACHE:
+        return _PROMPT_CACHE[key]
+    path = os.environ.get("SHAREGPT_PATH")
+    if not path:
+        raise ValueError("dataset: sharegpt needs SHAREGPT_PATH (source env.sh serve)")
+    convs = json.loads(Path(path).read_text())
+    rng = random.Random(stable_seed(config["seed"], workload["name"] + ":sharegpt" + str(warmup)))
+    rng.shuffle(convs)
+    n, out = workload["input_len"], []
+    for conv in convs:
+        turns = conv.get("conversations") or []
+        if not turns or turns[0].get("from") != "human":
+            continue
+        ids = _TOKENIZER(turns[0]["value"], add_special_tokens=False)["input_ids"]
+        if len(ids) >= n:
+            out.append(ids[:n])
+            if len(out) == count:
+                _PROMPT_CACHE[key] = out
+                return out
+    raise ValueError(f"ShareGPT has only {len(out)} prompts with >= {n} tokens; need {count}")
+
+
 def make_requests(config, workload, count, token_ids, served_model, warmup=False):
     # Independent of system, rate and repeat so comparisons reuse exact inputs.
     rng = random.Random(stable_seed(config["seed"], workload["name"] + str(warmup)))
+    if dataset_of(workload) == "sharegpt":
+        prompts = sharegpt_prompts(config, workload, count, warmup)
+    else:
+        prompts = [rng.choices(token_ids, k=workload["input_len"]) for _ in range(count)]
     return [{"request_id": f"{'warmup' if warmup else 'request'}-{index:06d}",
              "payload": {"model": served_model,
-                         "prompt": rng.choices(token_ids, k=workload["input_len"]),
+                         "prompt": prompts[index],
                          "max_tokens": workload["output_len"], "temperature": 0,
                          "top_p": 1, "n": 1, "seed": config["seed"],
                          "ignore_eos": True, "stream": True,
@@ -241,15 +282,15 @@ async def run_case(session, args, config, workload, rate, repeat, token_ids, sui
                     tokenizer=args.tokenizer or config["model"],
                     tokenizer_revision=args.tokenizer_revision,
                     sampling={"temperature": 0, "top_p": 1, "ignore_eos": True},
-                    dataset="synthetic_random_token_ids")
+                    dataset=dataset_of(workload))
     (run / "config.yaml").write_text(yaml.safe_dump(resolved, sort_keys=False))
     write_json(run / "metadata.json", dict(metadata, run_id=run.name, status="running"))
-    card = {"version": 1, "description": "Unoptimized serving baseline; synthetic random token IDs",
+    card = {"version": 1, "description": f"Serving benchmark; {dataset_of(workload)} prompts",
             "hf_url": f"https://huggingface.co/{config['model']}", "trace_url": None,
             "workload": {"model": {"phase": "serving", "precision": config["precision"]},
                          "data": {"input_len": workload["input_len"],
                                   "output_len": workload["output_len"],
-                                  "dataset": "synthetic_random_token_ids"}},
+                                  "dataset": dataset_of(workload)}},
             "hardware": {"xpu_spec": {"type": "GPU", "total_count": config["total_gpus"]}},
             "Model-executor": {"framework": {"name": "vllm"}},
             "benchmark": {"system": config["system"], "request_rate": rate,
@@ -323,6 +364,10 @@ async def main_async(args):
                                    if float(rate) in selected_rates]
         if {float(rate) for rate in config["request_rates"]} != selected_rates:
             raise ValueError("Unknown --request-rate")
+    if args.repeats is not None:
+        if args.repeats < 1:
+            raise ValueError("--repeats must be >= 1")
+        config["repeats"] = args.repeats  # case folders are per repeat; the experiment is unchanged
     if args.pilot:
         config.update(num_requests=min(5, config["num_requests"]),
                       warmup_requests=min(2, config["warmup_requests"]), repeats=1,
@@ -358,9 +403,19 @@ async def main_async(args):
     tokenizer = AutoTokenizer.from_pretrained(args.tokenizer or config["model"],
                                               revision=args.tokenizer_revision,
                                               trust_remote_code=False)
+    global _TOKENIZER
+    _TOKENIZER = tokenizer
     token_ids = sorted(set(tokenizer.get_vocab().values()) - set(tokenizer.all_special_ids))
     if not token_ids:
         raise ValueError("Tokenizer has no non-special tokens")
+    # Tokenizing ShareGPT takes ~20 s. Do it now: a gap that long between the
+    # readiness check and the first request lets the server's keep-alive close
+    # the pooled connection (job 62074502: ServerDisconnectedError at warmup).
+    for workload in {w["name"]: w for w, _, _ in pending}.values():
+        if dataset_of(workload) != "synthetic_random_token_ids":
+            make_requests(config, workload, config["num_requests"], token_ids, args.served_model)
+            make_requests(config, workload, config["warmup_requests"], token_ids, args.served_model,
+                          warmup=True)
     packages = {}
     for name in ("aiohttp", "PyYAML", "transformers", "vllm", "torch"):
         try:
@@ -388,8 +443,12 @@ async def main_async(args):
         if server_state and ((current_server.get("hostname"), current_server["pid"])
                              != (server_state.get("hostname"), server_state["pid"])):
             raise RuntimeError("Server restarted during the benchmark; start a fresh client run")
-        # Close the connection pool before preparing the next case.
-        connector = aiohttp.TCPConnector(limit=0)
+        # Close the connection pool before preparing the next case. Drop idle
+        # connections before the server does: vLLM closes them after
+        # VLLM_HTTP_TIMEOUT_KEEP_ALIVE (5 s), and aiohttp's default 15 s lets a
+        # request go out on a connection the server is closing, which fails with
+        # ServerDisconnectedError <1 ms after send (mostly at low request rates).
+        connector = aiohttp.TCPConnector(limit=0, keepalive_timeout=2.0)
         async with aiohttp.ClientSession(connector=connector) as session:
             await wait_ready(session, args.base_url, args.served_model, args.ready_timeout)
             ok = await run_case(session, args, config, workload, rate, repeat,
@@ -407,6 +466,8 @@ def main():
     parser.add_argument("--workload", action="append", help="Select workload; may be repeated")
     parser.add_argument("--request-rate", action="append", type=float,
                         help="Select offered request rate; may be repeated")
+    parser.add_argument("--repeats", type=int,
+                        help="Override the config's repeats (runs repeat1..N; done ones are skipped)")
     parser.add_argument("--pilot", action="store_true", help="First selected workload/rate, 5 requests, 1 repeat")
     parser.add_argument("--dry-run", action="store_true", help="Validate config and print case count; no network/model load")
     args = parser.parse_args()

@@ -69,7 +69,7 @@ def load_library():
             temporary.replace(library)
     lib = ctypes.CDLL(str(library))
     U = ctypes.c_uint64
-    for name, count in {"begin": 7, "publish": 10, "wait": 12, "ack": 11}.items():
+    for name, count in {"begin": 7, "publish": 10, "wait": 13, "ack": 11}.items():
         fn = getattr(lib, f"pp_{name}")
         fn.argtypes = [U] * count
         fn.restype = ctypes.c_int
@@ -91,6 +91,9 @@ def install(T, line):
         if not callable(getattr(T, name, None)):
             raise ImportError(f"dc_pingpong: MailboxTransport.{name} missing")
     min_rows = int(os.environ.get("AFD_PINGPONG_MIN_ROWS", "0"))
+    # AFD_PINGPONG_STATS_STEPS=N: every N steps print how often the FFN waited on
+    # source i while a later source had already arrived (first-arrival headroom).
+    stats_steps = int(os.environ.get("AFD_PINGPONG_STATS_STEPS", "0"))
     original_plan = T.plan
     original_receive = T.receive_attention
     original_execute = T.execute
@@ -116,6 +119,18 @@ def install(T, line):
         if split and getattr(self, "pplib", None) is None:
             self.pplib = load_library()   # host-only; never during graph capture
         self.pp_split = split
+        if stats_steps and c.is_ffn:
+            if getattr(self, "pp_stats", None) is None:
+                self.pp_stats = torch.zeros(4, dtype=torch.int64, device=c.device)
+                self.pp_steps = 0
+            self.pp_steps += 1
+            if self.pp_steps % stats_steps == 0 and not payload.is_graph_capturing:
+                waits, blocked, ooo, ns = self.pp_stats.tolist()
+                if waits:
+                    print(f"dc_pingpong rank {c.world_rank} after {self.pp_steps} steps: "
+                          f"{waits} waits, blocked {blocked / waits:.1%}, out-of-order "
+                          f"{ooo / waits:.1%} (mean {ns / max(ooo, 1) / 1000:.1f} us each, "
+                          f"{ns / 1e6:.1f} ms total)", file=sys.stderr, flush=True)
 
     def receive_attention(self):
         if not getattr(self, "pp_split", False):
@@ -150,10 +165,12 @@ def install(T, line):
         view = self.views[slot]
         hidden, ids, wts = payload.hidden_states, self.pending.local_ids, self.pending.weights
         output = None
+        stats = getattr(self, "pp_stats", None)
         for i, (offset, bound) in enumerate(zip(self.offsets, self.bounds)):
             rows = slice(offset, offset + bound)
             self.pcall("wait", self.pool + L.rxh, self.rx, slot, self.n, i, self.timeout,
-                       view["ids"], view["weights"], c.top_k, offset, bound)
+                       view["ids"], view["weights"], c.top_k, offset, bound,
+                       stats if stats is not None else 0)
             output = fused_experts(hidden[rows], weights.w13, weights.w2,
                                    topk_weights=wts[rows], topk_ids=ids[rows],
                                    global_num_experts=weights.num_experts, expert_map=expert_map)

@@ -202,6 +202,8 @@ def load_config(path, system=None):
         for field in ("input_len", "output_len"):
             if type(workload.get(field)) is not int or workload[field] <= 0:
                 raise ValueError(f"{name}.{field} must be a positive integer")
+        if workload.get("dataset", "synthetic_random_token_ids") not in ("synthetic_random_token_ids", "sharegpt"):
+            raise ValueError(f"{name}.dataset must be synthetic_random_token_ids or sharegpt")
     server = config.setdefault("server", {})
     client = config.setdefault("client", {})
     if not isinstance(server, dict) or not isinstance(client, dict):

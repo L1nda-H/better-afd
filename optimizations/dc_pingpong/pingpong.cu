@@ -38,14 +38,39 @@ __global__ void publish1_kernel(const U* pointers, U first, U offset, U me, U m,
     Atomic(h[0]).store(tx[slot*n+p], cuda::memory_order_release);
 }
 // Wait for peer p's publication on `slot` and pad its rows [count, bound).
+// stats (optional, 4 words): waits, blocked (p not yet published on entry),
+// out_of_order (blocked while a later, unserved peer had already published),
+// ns spent blocked in out-of-order waits. Used to measure first-arrival headroom.
+__device__ __forceinline__ U now_ns() {
+    U t;
+    asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
+    return t;
+}
 __global__ void wait1_kernel(U rxh, U* rx, U slot, U n, U p, U timeout,
-                             int* ids, float* weights, U k, U offset, U bound) {
+                             int* ids, float* weights, U k, U offset, U bound, U* stats) {
     U i = slot*n + p;
     __shared__ U count;
     if (threadIdx.x == 0) {
         U* h = line(rxh, i);
         U expected = rx[i] + 1;
+        bool blocked = false, later = false;
+        U start = 0;
+        if (stats) {
+            blocked = Atomic(h[0]).load(cuda::memory_order_acquire) != expected;
+            if (blocked) {
+                start = now_ns();
+                for (U q=p+1; q<n; ++q) {
+                    U j = slot*n + q;
+                    later |= Atomic(line(rxh, j)[0]).load(cuda::memory_order_acquire) == rx[j]+1;
+                }
+            }
+        }
         until(h, expected, timeout);
+        if (stats) {
+            stats[0] += 1;
+            stats[1] += blocked;
+            if (later) { stats[2] += 1; stats[3] += now_ns() - start; }
+        }
         rx[i] = expected;
         count = Atomic(h[1]).load(cuda::memory_order_relaxed);
     }
@@ -78,10 +103,11 @@ int pp_publish(U pointers, U first, U offset, U me, U m, U tx, U slot, U n, U p,
     return cudaGetLastError();
 }
 int pp_wait(U rxh, U rx, U slot, U n, U p, U timeout, U ids, U weights, U k,
-            U offset, U bound, U stream) {
+            U offset, U bound, U stats, U stream) {
     wait1_kernel<<<1, 256, 0, STREAM>>>(rxh, reinterpret_cast<U*>(rx), slot, n, p, timeout,
                                         reinterpret_cast<int*>(ids),
-                                        reinterpret_cast<float*>(weights), k, offset, bound);
+                                        reinterpret_cast<float*>(weights), k, offset, bound,
+                                        reinterpret_cast<U*>(stats));
     return cudaGetLastError();
 }
 int pp_ack(U rxh, U rx, U pointers, U first, U offset, U me, U m, U slot, U n, U p, U stream) {
