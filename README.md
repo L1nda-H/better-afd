@@ -221,7 +221,10 @@ To compare two systems point by point, use
 `scripts/compare.py <experiment_a> <experiment_b> -o <dir>`. The baseline
 figures come from `scripts/plot_comparison.py <colocated_dir> <afd_dir> <afd_dbo_dir> -o <dir>`. For Nsight profiles,
 start the server with `AFD_PROFILE=1 bash scripts/server.sh ...` and analyze the
-reports with `scripts/analyze_profile.py`.
+reports with `scripts/analyze_profile.py`. Write reports to `$PSCRATCH`: nsys
+cannot create them on CFS (errno 524), so copy finished reports there.
+`scripts/nsys_afd_breakdown.py` splits a capture's GPU time per benchmark case
+and role (example: `scripts/profile_expert_batching.sh`).
 
 ## Repository layout
 

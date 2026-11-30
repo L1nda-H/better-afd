@@ -1,0 +1,239 @@
+# Nsight profiling copy of expert_batching.yaml for scripts/profile_expert_batching.sh:
+# identical systems, but 400 requests per case (keeps the capture small) and a
+# separate output_dir, so profiled runs never mix with the timing sweep.
+# Keep the systems in sync with expert_batching.yaml.
+#
+# Route 2: FFN-side expert batching (optimizations/expert_batching), swept over
+# its wave knobs on the 2A/2F split. Every system carries the dc_base kernel
+# settings from dc_overlays.yaml (mla_splits + tuned fused-MoE tiles), so only
+# the expert-batching policy differs:
+#   a2_f2_eb_lockstep    mode lockstep: must match a2_f2_dc_base
+#   a2_f2_dc_base        reference: dispatch_combine + mla_splits, no expert_batching
+#   a2_f2_eb_wait<N>     threshold, 2 waves, straggler wait N us (0 = fire on
+#                        first arrival: maximal decoupling, smallest batches)
+#   a2_f2_eb_tok<N>      threshold, 2 waves, fire early once N rows arrived
+#                        (wait 1000 us as the fallback)
+#   a2_f2_eb_wait<N>_stats  wait<N> (50, 200, 1000) + per-wave stats in the FFN log (diagnostic;
+#                        host sync every 50 steps, so not a timing point)
+#   a2_f2_eb_<policy>_graphs  tok1024 / wait200 with in_graphs: true (waves in
+#                        CUDA-graph decode too)
+# Waves apply to eager steps only (prefill/mixed batches); CUDA-graph decode
+# stays lockstep (in_graphs: false) except in the *_graphs systems. With 2 Attention ranks, 2 waves is the
+# most that can ever be non-empty. Knobs: optimizations/expert_batching/options.py.
+#
+#   python3 benchmarks/serve.py --config benchmarks/configs/expert_batching.yaml --system a2_f2_eb_wait50 --dry-run
+model: deepseek-ai/DeepSeek-V2-Lite
+precision: bf16
+seed: 42
+total_gpus: 4
+
+# Waves only act on eager steps, so lean on prefill; decode_heavy checks that
+# graph decode is unaffected.
+workloads:
+  - name: prefill_heavy
+    input_len: 2048
+    output_len: 128
+  - name: chat
+    input_len: 256
+    output_len: 256
+  - name: decode_heavy
+    input_len: 128
+    output_len: 512
+
+num_requests: 400
+warmup_requests: 5
+# Union of scripts/run_expert_batching.sh's per-workload rates.
+request_rates: [16, 48, 128, 160]
+repeats: 1
+streaming: true
+
+server:
+  model_path: ${MODEL_PATH}
+  host: 127.0.0.1
+  port: 8000
+  ffn_port: 8001
+  env:
+    VLLM_USE_V2_MODEL_RUNNER: "1"
+    VLLM_USE_FLASHINFER_SAMPLER: "0"
+    HF_HUB_OFFLINE: "1"
+    TRITON_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/triton
+    TORCHINDUCTOR_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/torchinductor
+    VLLM_CACHE_ROOT: /tmp/$USER-afd-$SLURM_JOB_ID/vllm
+    VLLM_TUNED_CONFIG_FOLDER: ${AFD_REPO}/kernels/fused_moe_tuning/configs
+  options:
+    max_model_len: 4096
+    gpu_memory_utilization: 0.85
+    enable_expert_parallel: true
+    api_server_count: 4
+    async_scheduling: true
+    enforce_eager: false
+    compilation_config:
+      cudagraph_mode: FULL_DECODE_ONLY
+    trust_remote_code: true
+    enable_dbo: false
+    enable_prefix_caching: false
+
+x-a2-f2: &a2_f2
+  type: afd
+  plugin_source: ${AFD_WORK}/deps/afd-plugin
+  attention_gpus: 2
+  ffn_gpus: 2
+  attention_data_parallel_size: 2
+  ffn_data_parallel_size: 2
+  connector_host: 127.0.0.1
+  connector_port: 6269
+  optimizations: [dispatch_combine, mla_splits, expert_batching]
+
+x-a2-f2-server: &a2_f2_server
+  attention_options:
+    max_num_seqs: 512
+    max_num_batched_tokens: 4096
+    max_cudagraph_capture_size: 512
+    data_parallel_rpc_port: 29550
+  ffn_options:
+    max_num_seqs: 512
+    max_num_batched_tokens: 4096
+    max_cudagraph_capture_size: 512
+    data_parallel_rpc_port: 29560
+
+systems:
+  a2_f2_eb_lockstep:
+    system:
+      <<: *a2_f2
+      connector_options:
+        connector_extra_config:
+          mode: lockstep
+    server: *a2_f2_server
+
+  # Same settings without expert_batching (as dc_overlays a2_f2_dc_base), run
+  # at this sweep's points so lockstep can be checked point by point.
+  a2_f2_dc_base:
+    system:
+      <<: *a2_f2
+      optimizations: [dispatch_combine, mla_splits]
+    server: *a2_f2_server
+
+  a2_f2_eb_wait0:
+    system:
+      <<: *a2_f2
+      connector_options:
+        connector_extra_config:
+          mode: threshold
+          max_waves: 2
+          max_wait_us: 0
+    server: *a2_f2_server
+
+  a2_f2_eb_wait50:
+    system:
+      <<: *a2_f2
+      connector_options:
+        connector_extra_config:
+          mode: threshold
+          max_waves: 2
+          max_wait_us: 50
+    server: *a2_f2_server
+
+  a2_f2_eb_wait200:
+    system:
+      <<: *a2_f2
+      connector_options:
+        connector_extra_config:
+          mode: threshold
+          max_waves: 2
+          max_wait_us: 200
+    server: *a2_f2_server
+
+  a2_f2_eb_wait1000:
+    system:
+      <<: *a2_f2
+      connector_options:
+        connector_extra_config:
+          mode: threshold
+          max_waves: 2
+          max_wait_us: 1000
+    server: *a2_f2_server
+
+  a2_f2_eb_tok1024:
+    system:
+      <<: *a2_f2
+      connector_options:
+        connector_extra_config:
+          mode: threshold
+          max_waves: 2
+          max_wait_us: 1000
+          min_tokens: 1024
+    server: *a2_f2_server
+
+  a2_f2_eb_tok2048:
+    system:
+      <<: *a2_f2
+      connector_options:
+        connector_extra_config:
+          mode: threshold
+          max_waves: 2
+          max_wait_us: 1000
+          min_tokens: 2048
+    server: *a2_f2_server
+  # Graph decode: same policies with waves also in CUDA-graph decode steps.
+  a2_f2_eb_tok1024_graphs:
+    system:
+      <<: *a2_f2
+      connector_options:
+        connector_extra_config:
+          mode: threshold
+          max_waves: 2
+          max_wait_us: 1000
+          min_tokens: 1024
+          in_graphs: true
+    server: *a2_f2_server
+
+  a2_f2_eb_wait200_graphs:
+    system:
+      <<: *a2_f2
+      connector_options:
+        connector_extra_config:
+          mode: threshold
+          max_waves: 2
+          max_wait_us: 200
+          in_graphs: true
+    server: *a2_f2_server
+
+  a2_f2_eb_wait50_stats:
+    system:
+      <<: *a2_f2
+      connector_options:
+        connector_extra_config:
+          mode: threshold
+          max_waves: 2
+          max_wait_us: 50
+          stats_interval_steps: 50
+    server: *a2_f2_server
+
+  a2_f2_eb_wait200_stats:
+    system:
+      <<: *a2_f2
+      connector_options:
+        connector_extra_config:
+          mode: threshold
+          max_waves: 2
+          max_wait_us: 200
+          stats_interval_steps: 50
+    server: *a2_f2_server
+
+  a2_f2_eb_wait1000_stats:
+    system:
+      <<: *a2_f2
+      connector_options:
+        connector_extra_config:
+          mode: threshold
+          max_waves: 2
+          max_wait_us: 1000
+          stats_interval_steps: 50
+    server: *a2_f2_server
+
+client:
+  output_dir: /global/cfs/cdirs/m4999/team11/runs/expert-batching-nsys
+  tokenizer_revision: null
+  ready_timeout_s: 900
+  request_timeout_s: 900
+  require_server_manifest: true
