@@ -4,7 +4,8 @@ Team 11's attention–FFN disaggregation (AFD) project: serving DeepSeek-V2-Lite
 on vLLM with the attention and FFN (MoE expert) layers on separate GPUs, and
 optimizing that split. Everything is measured against a matched baseline,
 described first below; the optimizations and sweeps built on it are in
-[Beyond the baseline](#beyond-the-baseline).
+[Beyond the baseline](#beyond-the-baseline), and what they found so far is in
+[Results](#results).
 
 The baseline runs on one Perlmutter A100 80 GB node (4 GPUs):
 **colocated** vLLM vs **attention–FFN disaggregation (AFD)** with dual-batch
@@ -205,26 +206,115 @@ Data goes to a matching folder under the shared `runs/`:
 | Attention/FFN GPU split (1/3, 2/2, 3/1) | `ffn_split.yaml` | `scripts/run_ffn_split.sh`, figures: `scripts/plot_ffn_split.py` | `runs/ffn-split/` |
 | Kernel microbenchmarks (fused-MoE tiles, MLA split counts; no server) | | `scripts/run_kernel_tuning.sh` | `kernels/*/results/` (in git) |
 | End-to-end effect of the kernel tunings | `kernel_tuning.yaml` | `scripts/run_kernel_ablation.sh` | `runs/kernel-tuning/` |
-| dispatch_combine transport overlays | `dc_overlays.yaml` | (run with `benchmarks/serve.py` / `scripts/client.sh`) | `runs/dc-overlays/` |
-| Two-node AFD baseline | `multinode.yaml` | | `runs/multinode-baseline/` |
+| dispatch_combine transport overlays | `dc_overlays.yaml` | (run with `scripts/server.sh` / `scripts/client.sh`) | `runs/dc-overlays/`, `runs/dc-overlays-rerun/` |
+| Two-node AFD baseline | `multinode.yaml` | (run with `scripts/server.sh` / `scripts/client.sh` in a 2-node allocation) | `runs/multinode-baseline/` |
 | FFN expert batching (wave policies vs lockstep, 2A/2F) | `expert_batching.yaml` | `scripts/run_expert_batching.sh` | `runs/expert-batching/` |
-
-**Expert batching result** (2A/2F; figures are 3-repeat means): the recommended
-setting is `wait0` (`mode: threshold, max_waves: 2, max_wait_us: 0`). It gives
-+28% tok/s and −43% TTFT p50 at prefill_heavy r48 (saturated), +7% tok/s at
-chat r160, −26% TTFT p50 at prefill_heavy r16, and +2% tok/s at decode_heavy
-r128. Lockstep matches plain `dispatch_combine` within 0.6% tok/s, so the
-overlay costs nothing when waves don't help. Limits and the full tables are in
-[`optimizations/expert_batching/README.md`](optimizations/expert_batching/README.md#results).
+| Nsight capture of expert batching (wait0 vs lockstep) | `expert_batching_nsys.yaml` | `scripts/profile_expert_batching.sh` | `runs/expert-batching-nsys/` |
 
 To compare two systems point by point, use
 `scripts/compare.py <experiment_a> <experiment_b> -o <dir>`. The baseline
-figures come from `scripts/plot_comparison.py <colocated_dir> <afd_dir> <afd_dbo_dir> -o <dir>`. For Nsight profiles,
-start the server with `AFD_PROFILE=1 bash scripts/server.sh ...` and analyze the
-reports with `scripts/analyze_profile.py`. Write reports to `$PSCRATCH`: nsys
-cannot create them on CFS (errno 524), so copy finished reports there.
-`scripts/nsys_afd_breakdown.py` splits a capture's GPU time per benchmark case
-and role (example: `scripts/profile_expert_batching.sh`).
+figures come from `scripts/plot_comparison.py <colocated_dir> <afd_dir> <afd_dbo_dir> -o <dir>`,
+and the FFN-split figures from `scripts/plot_ffn_split.py -o <dir>`.
+
+### Profiling with Nsight
+
+Set `AFD_PROFILE=1` when starting a server:
+
+```bash
+AFD_PROFILE=1 AFD_PROFILE_OUTPUT=$PSCRATCH/profiles/<name> \
+  bash scripts/server.sh <config> --system <system>
+```
+
+- **Where reports go.** Without `AFD_PROFILE_OUTPUT`, reports go to
+  `$AFD_WORK/profiles/`. Keep them on `$PSCRATCH`: nsys cannot create
+  reports on CFS (errno 524). Copy finished reports to the shared `runs/`
+  folder afterwards.
+- **Single node.** One nsys process wraps `serve.py` and records the whole
+  server session. Stop the server normally (Ctrl-C, or the end of a batch
+  script) and let it finish: under `AFD_PROFILE=1`, vLLM gets a 30 s
+  graceful shutdown so its workers can flush their CUDA trace buffers. If the
+  workers are killed instead, the FFN ranks lose tens of seconds of trace.
+- **Two nodes** (`multinode.yaml`): each role process gets its own nsys,
+  capturing its first `AFD_PROFILE_DURATION` seconds (default 180).
+- **Analysis.** `scripts/nsys_afd_breakdown.py <report>.sqlite` splits each
+  benchmark case's GPU time per role into peer wait, MoE, other eager kernels
+  and CUDA graphs. It flags ranks whose trace was cut short.
+  `scripts/analyze_profile.py` reports the CCL-Bench communication metrics.
+- **Example.** `scripts/profile_expert_batching.sh` runs the whole workflow:
+  capture, copy to the shared folder, and the breakdown.
+
+## Results
+
+Every figure below is 1 repeat per point unless it says otherwise, and comes
+from the shared `runs/` folders listed in
+[Beyond the baseline](#beyond-the-baseline). "tok/s" is output tokens per
+second. All systems use 4 GPUs on one node.
+
+**Baseline: at high load, AFD has lower throughput than colocated.** Output
+tok/s at the highest rate measured (128 req/s; the chat and
+decode_heavy curves are still rising there, so these points aren't capacity). For
+prefill_heavy, the value is the plateau, averaged over 48–128 req/s.
+
+| Workload | colocated | afd | afd_dbo |
+|---|---|---|---|
+| chat r128 | 19763 | 13917 (−30%) | 15387 (−22%) |
+| decode_heavy r128 | 26033 | 17865 (−31%) | 18601 (−29%) |
+| prefill_heavy plateau | 3924 | 2379 (−39%) | 2898 (−26%) |
+
+At 16 req/s or below, all three systems keep up with the offered load, but
+AFD's latency is higher. For example, chat r16 TPOT p50 is 27 ms for
+colocated, 39 ms for afd and 45 ms for afd_dbo.
+
+**Attention/FFN split, all using `dispatch_combine`: 2A/2F is best on every
+workload.**
+
+| Workload | 1A / 3F | 2A / 2F | 3A / 1F |
+|---|---|---|---|
+| chat r128 | 12771 | 15979 | 13715 |
+| decode_heavy r128 | 16021 | 20443 | 17563 |
+| prefill_heavy plateau (r24–48) | 1984 | 2564 | 2239 |
+
+2A/2F with `dispatch_combine` beats the baseline `afd` (same split, stock
+connector) by +15% on chat r128, +14% on decode_heavy r128 and +8% on the
+prefill_heavy plateau. It is still below colocated by 19%, 21% and 35%.
+
+**Kernel tuning: `mla_splits` adds 2–9% tok/s** (`kernel_tuning.yaml`). Only
+the `*_splits` systems have been run. The `*_moe` and `*_both` systems
+(tuned fused-MoE tiles) have no end-to-end results yet. The
+kernel-level speedups are in
+[`kernels/fused_moe_tuning/`](kernels/fused_moe_tuning/README.md) and
+[`kernels/mla_decode_splits/`](kernels/mla_decode_splits/README.md).
+
+| Point | colocated → colocated_splits | afd → afd_splits |
+|---|---|---|
+| chat r160 | +6.1% | +7.8% |
+| decode_heavy r128 | +2.0% | not run |
+| prefill_heavy r48 | +8.0% | +8.5% |
+
+**Transport overlays (`dc_mailbox` + `dc_fused_kernels`): small TPOT gain,
+throughput within noise** (`dc_overlays.yaml`, 2A/2F, chat only, from
+`runs/dc-overlays-rerun/`). Against `dc_base`, `dc_fused` is +0.5% tok/s and
+−8% TPOT p50 at r32, and +1.3% tok/s and −6% TPOT p50 at r64. The other
+workloads, the 1A/3F split and `dc_mailbox` alone have not been run.
+
+**Expert batching: the recommended setting is `wait0`** (2A/2F; 3-repeat
+means; `mode: threshold, max_waves: 2, max_wait_us: 0`). Against lockstep it
+gives:
+
+- prefill_heavy r48 (saturated): +28% tok/s and −43% TTFT p50
+- chat r160: +7% tok/s
+- prefill_heavy r16: −26% TTFT p50
+- decode_heavy r128: +2% tok/s
+
+Lockstep matches plain `dispatch_combine` within 0.6% tok/s, so the overlay
+costs nothing when waves don't help. An Nsight capture shows where the
+prefill gain comes from. Wait0 runs twice as many MoE passes, costing 12%
+more MoE GPU time, but FFN idle time falls from 40% to 14% of the
+window. Limits, the full tables and the profile are in
+[`optimizations/expert_batching/README.md`](optimizations/expert_batching/README.md#results).
+
+**Two-node AFD** (`multinode.yaml`): only 5-request pilot points exist so far.
+No sweep has been run.
 
 ## Repository layout
 
@@ -240,9 +330,12 @@ and role (example: `scripts/profile_expert_batching.sh`).
 | `benchmarks/configuration.py` | Config loading, validation and experiment naming |
 | `benchmarks/baseline_status.py` | Find a system's results and list which points are done |
 | `analyze.py`, `scripts/compare.py`, `scripts/plot_comparison.py` | Plotting and comparison tables used by step 6 |
-| `optimizations/` | AFD optimizations, selected with `system.optimizations` |
+| `scripts/plot_ffn_split.py` | FFN-split figures (all three splits, colocated as reference) |
+| `optimizations/` | AFD optimizations, selected with `system.optimizations`; `prepare.py` and `registry.py` build the patched plugin copy |
 | `kernels/` | Kernel tuning: fused-MoE tiles and MLA decode split counts, with results |
 | `scripts/run_*.sh` | Batch jobs for the baseline and each sweep |
+| `scripts/profile_expert_batching.sh` | Batch job: Nsight capture of expert batching |
+| `scripts/nsys_afd_breakdown.py`, `scripts/analyze_profile.py` | Nsight report analysis (see [Profiling with Nsight](#profiling-with-nsight)) |
 | `results/` | Local job logs (`*.out`) and other run outputs; git-ignored |
 | `setup.sh`, `SETUP.md`, `env.sh`, `activate_ccl.sh` | Environment setup |
 
