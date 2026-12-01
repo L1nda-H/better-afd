@@ -52,6 +52,10 @@ same connector name with a double-buffered, unpack-free transport; see
 `dc_fused_kernels` (after `dc_mailbox`) replaces the Attention-side pack and
 combine with fused kernels; see [dc_fused_kernels/README.md](dc_fused_kernels/README.md).
 
+`dc_pingpong` (after `dc_mailbox`, and after `dc_fused_kernels` when used)
+has the FFN serve the Attention ranks one at a time so their attention and
+expert phases overlap; see [dc_pingpong/README.md](dc_pingpong/README.md).
+
 `expert_batching` (after `dispatch_combine`) replaces the FFN-side transport
 with configurable expert waves (wait time, token/queue triggers); it is an
 alternative to `dc_mailbox`/`dc_fused_kernels`, not stackable with them. See

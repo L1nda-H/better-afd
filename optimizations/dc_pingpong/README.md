@@ -53,4 +53,12 @@ system:
 ```
 
 Requires `type: afd`, at least 2 Attention ranks, and dc_mailbox earlier (and
-dc_fused_kernels earlier when used). See `benchmarks/configs/dc_pingpong.yaml`.
+dc_fused_kernels earlier when used). See the `pingpong` system in
+`benchmarks/configs/component_ablation.yaml`.
+
+## Results
+
+On top of `tuned_moe` (2A/2F): +10% decode_heavy r128 and +35% prefill_heavy
+r48 output tok/s, and +8.5% / +15% over expert batching at its best stack.
+Full tables are in the main README's
+[component ablation](../../README.md#component-ablation).

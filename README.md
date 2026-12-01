@@ -197,6 +197,7 @@ different code versions never mix.
 | Tuned fused-MoE tiles | `VLLM_TUNED_CONFIG_FOLDER` → `kernels/fused_moe_tuning/configs` (an env setting, not an optimization module) | `kernel_tuning.yaml` |
 | `dc_mailbox` + `dc_fused_kernels` | Double-buffered mailbox transport plus fused Attention-side pack/combine kernels, on top of `dispatch_combine`; always used together | `dc_overlays.yaml` |
 | `expert_batching` | FFN runs routed experts in waves with tunable wait time and token/queue triggers, on top of `dispatch_combine` (not stackable with `dc_mailbox`) | `expert_batching.yaml` |
+| `dc_pingpong` | FFN serves the two Attention ranks one at a time, so one rank's attention overlaps the other's experts; on top of `dc_mailbox` + `dc_fused_kernels` | `component_ablation.yaml` |
 
 Sweeps run on top of the baseline, each with its own config and batch script.
 Data goes to a matching folder under the shared `runs/`:
@@ -210,6 +211,7 @@ Data goes to a matching folder under the shared `runs/`:
 | Two-node AFD baseline | `multinode.yaml` | (run with `scripts/server.sh` / `scripts/client.sh` in a 2-node allocation) | `runs/multinode-baseline/` |
 | FFN expert batching (wave policies vs lockstep, 2A/2F) | `expert_batching.yaml` | `scripts/run_expert_batching.sh` | `runs/expert-batching/` |
 | Nsight capture of expert batching (wait0 vs lockstep) | `expert_batching_nsys.yaml` | `scripts/profile_expert_batching.sh` | `runs/expert-batching-nsys/` |
+| Component ablation: chain, leave-one-out, expert batching vs pingpong (2A/2F, one node per run) | `component_ablation.yaml` | `scripts/run_component_ablation.sh [leave_one_out \| head_to_head]`, matrix: `scripts/ablation_matrix.py` | `runs/component-ablation/` |
 
 To compare two systems point by point, use
 `scripts/compare.py <experiment_a> <experiment_b> -o <dir>`. The baseline
@@ -279,8 +281,9 @@ connector) by +15% on chat r128, +14% on decode_heavy r128 and +8% on the
 prefill_heavy plateau. It is still below colocated by 19%, 21% and 35%.
 
 **Kernel tuning: `mla_splits` adds 2–9% tok/s** (`kernel_tuning.yaml`). Only
-the `*_splits` systems have been run. The `*_moe` and `*_both` systems
-(tuned fused-MoE tiles) have no end-to-end results yet. The
+the `*_splits` systems of this sweep have been run. The tuned fused-MoE tiles
+are measured end to end in the [component ablation](#component-ablation)
+below (+9% prefill_heavy, about +2% decode_heavy). The
 kernel-level speedups are in
 [`kernels/fused_moe_tuning/`](kernels/fused_moe_tuning/README.md) and
 [`kernels/mla_decode_splits/`](kernels/mla_decode_splits/README.md).
@@ -312,6 +315,59 @@ prefill gain comes from. Wait0 runs twice as many MoE passes, costing 12%
 more MoE GPU time, but FFN idle time falls from 40% to 14% of the
 window. Limits, the full tables and the profile are in
 [`optimizations/expert_batching/README.md`](optimizations/expert_batching/README.md#results).
+At each one's best stack, `dc_pingpong` beats it (see the head-to-head below).
+
+### Component ablation
+
+2A/2F, decode_heavy at 128 req/s and prefill_heavy at 48 req/s, mean output
+tok/s over 2 repeats (`component_ablation.yaml`). Each table is one Slurm job
+on one node, so compare percentages, not tok/s, across tables. All 19 systems
+completed every request. `python3 scripts/ablation_matrix.py <run dir>`
+rebuilds each table, with p95 latencies, as `ablation_matrix.{md,csv}`.
+
+**Chain: every component helps, and `dc_pingpong` helps most.** From
+`stock_afd` to the full stack: +42% decode_heavy, +70% prefill_heavy. Job
+62372899.
+
+| Component added | Control → treatment | decode_heavy | prefill_heavy |
+| --- | --- | ---: | ---: |
+| `dispatch_combine` | `stock_afd` → `dispatch` | 18,219 → 20,549 (+12.8%) | 2,404 → 2,591 (+7.8%) |
+| `mla_splits` | `dispatch` → `mla` | 20,549 → 21,340 (+3.9%) | 2,591 → 2,600 (+0.4%) |
+| `dc_mailbox` | `mla` → `mailbox` | 21,340 → 22,541 (+5.6%) | 2,600 → 2,659 (+2.2%) |
+| `dc_fused_kernels` | `mailbox` → `fused` | 22,541 → 23,151 (+2.7%) | 2,659 → 2,794 (+5.1%) |
+| tuned MoE tiles | `fused` → `tuned_moe` | 23,151 → 23,583 (+1.9%) | 2,794 → 3,042 (+8.9%) |
+| `dc_pingpong` | `tuned_moe` → `pingpong` | 23,583 → 25,955 (+10.1%) | 3,042 → 4,095 (+34.6%) |
+
+**Leave-one-out: with everything else on, each component helps only one
+workload.** `mla_splits` helps decode only; fused kernels and tuned tiles help
+prefill only. `dispatch_combine` and `dc_mailbox` can't be removed
+(`dc_pingpong` needs both). Job 62375980.
+
+| Component removed from `pingpong` | Without → with | decode_heavy | prefill_heavy |
+| --- | --- | ---: | ---: |
+| `mla_splits` | `pingpong_no_mla` → `pingpong` | 24,401 → 25,511 (+4.5%) | 4,095 → 4,073 (−0.6%) |
+| `dc_fused_kernels` | `pingpong_no_fused` → `pingpong` | 25,356 → 25,511 (+0.6%) | 3,778 → 4,073 (+7.8%) |
+| tuned MoE tiles | `pingpong_untuned` → `pingpong` | 25,660 → 25,511 (−0.6%) | 3,789 → 4,073 (+7.5%) |
+| `dc_pingpong` | `tuned_moe` → `pingpong` | 23,690 → 25,511 (+7.7%) | 3,046 → 4,073 (+33.7%) |
+
+**Head-to-head: `dc_pingpong` beats expert batching by +15% prefill_heavy and
++8.5% decode_heavy.** The two can't stack, so each runs at its best stack
+from the shared `mla` base; `eb_wait0_tuned` is `eb_wait0` with the tuned
+tiles. Without pingpong, expert batching is the better prefill route: it
+beats `tuned_moe` by 17%. Job 62377089.
+
+| Comparison | Control → treatment | decode_heavy | prefill_heavy |
+| --- | --- | ---: | ---: |
+| expert batching (wait0) | `mla` → `eb_wait0` | 21,724 → 22,520 (+3.7%) | 2,596 → 3,348 (+29.0%) |
+| expert batching + tuned tiles | `mla` → `eb_wait0_tuned` | 21,724 → 22,764 (+4.8%) | 2,596 → 3,560 (+37.1%) |
+| mailbox + fused kernels + tuned tiles | `mla` → `tuned_moe` | 21,724 → 22,992 (+5.8%) | 2,596 → 3,043 (+17.2%) |
+| full dc stack + pingpong | `mla` → `pingpong` | 21,724 → 24,707 (+13.7%) | 2,596 → 4,078 (+57.1%) |
+| pingpong instead of expert batching | `eb_wait0_tuned` → `pingpong` | 22,764 → 24,707 (+8.5%) | 3,560 → 4,078 (+14.6%) |
+
+**Noise.** Prefill_heavy results agree across runs and nodes within about 1%
+(for example, `dc_pingpong` +34.6% vs +33.7% vs +34.0%). Decode_heavy shifts
+by a few percent between nodes, and `pingpong`'s two decode repeats differ by
+up to 4.6%, so treat decode differences under about 3% as noise.
 
 **Two-node AFD** (`multinode.yaml`): only 5-request pilot points exist so far.
 No sweep has been run.
