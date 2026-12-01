@@ -5,7 +5,8 @@ Reads every system's summary.json under RUN_DIR (written by
 scripts/run_component_ablation.sh) and writes RUN_DIR/ablation_matrix.csv and
 RUN_DIR/ablation_matrix.md. Each row compares a treatment against its control
 at each point, averaging the repeats. Missing or failed cases are reported,
-never silently averaged.
+never silently averaged. A section's rows appear when both of their systems
+were run in RUN_DIR; rows with only one system run are listed as not compared.
 
     python3 scripts/ablation_matrix.py results/component_ablation/<jobid>
 """
@@ -16,8 +17,8 @@ import statistics
 import sys
 from pathlib import Path
 
-# (component added, control, treatment), in table order.
-PAIRS = [
+# Chain: (component added, control, treatment), in table order.
+CHAIN = [
     ("dispatch_combine", "stock_afd", "dispatch"),
     ("mla_splits", "dispatch", "mla"),
     ("dc_mailbox", "mla", "mailbox"),
@@ -26,6 +27,17 @@ PAIRS = [
     ("dc_pingpong", "tuned_moe", "pingpong"),
     ("expert_batching (wait0)", "mla", "eb_wait0"),
 ]
+# Leave-one-out: the full pingpong config with and without one component, so
+# each row is that component's contribution on top of all the others.
+LEAVE_ONE_OUT = [
+    ("mla_splits", "pingpong_no_mla", "pingpong"),
+    ("dc_fused_kernels", "pingpong_no_fused", "pingpong"),
+    ("tuned_moe_tiles", "pingpong_untuned", "pingpong"),
+    ("dc_pingpong", "tuned_moe", "pingpong"),
+]
+SECTIONS = [("Chain: each component added to the system before it", "chain", CHAIN),
+            ("Leave-one-out: full pingpong config with vs without each component",
+             "leave_one_out", LEAVE_ONE_OUT)]
 CASE = re.compile(r"(?P<workload>.+)_in\d+_out\d+_r(?P<rate>[\d.]+)_n(?P<n>\d+)_repeat(?P<repeat>\d+)__")
 
 
@@ -65,57 +77,67 @@ def main():
     runs, nodes = load(run_dir)
     if not runs:
         sys.exit(f"No runs found under {run_dir}")
+    ran = {system for system, _, _ in runs}
     points = sorted({(w, r) for _, w, r in runs})
     expected = max(len(v) for v in runs.values())  # repeats per case
-    rows, problems = [], []
+    rows, problems, not_compared = [], [], []
     for system, workload, rate in sorted(runs):
         for repeat, s in sorted(runs[system, workload, rate].items()):
             if not good(s):
                 problems.append(f"{system} {workload}@{rate:g} repeat{repeat}: "
                                 f"{s.get('status')} {s.get('completed_requests')}/{s.get('num_requests')}")
-    for component, control, treatment in PAIRS:
-        for workload, rate in points:
-            a = runs.get((control, workload, rate), {})
-            b = runs.get((treatment, workload, rate), {})
-            ga = [a[k] for k in sorted(a) if good(a[k])]
-            gb = [b[k] for k in sorted(b) if good(b[k])]
-            if len(ga) != expected or len(gb) != expected:
-                problems.append(f"{component} {workload}@{rate:g}: skipped (good repeats: control "
-                                f"{len(ga)}/{expected}, treatment {len(gb)}/{expected})")
+    lines = []
+    for title, section, pairs in SECTIONS:
+        pairs = [p for p in pairs if p[1] in ran or p[2] in ran]
+        if not pairs:
+            continue
+        labels = [f"{w}, {r:g} req/s" for w, r in points]
+        lines += [f"## {title}", "",
+                  "| Component added | Control → treatment | " + " | ".join(labels) + " |",
+                  "| --- | --- |" + " ---: |" * len(points)]
+        for component, control, treatment in pairs:
+            missing = [x for x in (control, treatment) if x not in ran]
+            if missing:
+                not_compared.append(f"{section} `{component}`: {', '.join(missing)} not run in this directory")
                 continue
-            ca, cb = mean(ga, "output_tokens_per_s"), mean(gb, "output_tokens_per_s")
-            rows.append(dict(
-                component=component, control=control, treatment=treatment, workload=workload,
-                offered_requests_per_s=f"{rate:g}", requests_per_repeat=ga[0]["num_requests"],
-                repeats=expected,
-                control_tok_s=" ".join(f"{s['output_tokens_per_s']:.1f}" for s in ga),
-                treatment_tok_s=" ".join(f"{s['output_tokens_per_s']:.1f}" for s in gb),
-                control_mean_output_tok_s=round(ca, 1), treatment_mean_output_tok_s=round(cb, 1),
-                output_throughput_change_pct=round(100 * (cb / ca - 1), 2),
-                control_mean_p95_ttft_ms=round(mean(ga, "ttft_ms", "p95"), 1),
-                treatment_mean_p95_ttft_ms=round(mean(gb, "ttft_ms", "p95"), 1),
-                control_mean_p95_tpot_ms=round(mean(ga, "tpot_ms", "p95"), 2),
-                treatment_mean_p95_tpot_ms=round(mean(gb, "tpot_ms", "p95"), 2),
-                node=nodes.get(treatment, "")))
+            cells = []
+            for workload, rate in points:
+                a = runs.get((control, workload, rate), {})
+                b = runs.get((treatment, workload, rate), {})
+                ga = [a[k] for k in sorted(a) if good(a[k])]
+                gb = [b[k] for k in sorted(b) if good(b[k])]
+                if len(ga) != expected or len(gb) != expected:
+                    problems.append(f"{section} {component} {workload}@{rate:g}: skipped (good repeats: "
+                                    f"control {len(ga)}/{expected}, treatment {len(gb)}/{expected})")
+                    cells.append("—")
+                    continue
+                ca, cb = mean(ga, "output_tokens_per_s"), mean(gb, "output_tokens_per_s")
+                row = dict(
+                    section=section, component=component, control=control, treatment=treatment,
+                    workload=workload, offered_requests_per_s=f"{rate:g}",
+                    requests_per_repeat=ga[0]["num_requests"], repeats=expected,
+                    control_tok_s=" ".join(f"{s['output_tokens_per_s']:.1f}" for s in ga),
+                    treatment_tok_s=" ".join(f"{s['output_tokens_per_s']:.1f}" for s in gb),
+                    control_mean_output_tok_s=round(ca, 1), treatment_mean_output_tok_s=round(cb, 1),
+                    output_throughput_change_pct=round(100 * (cb / ca - 1), 2),
+                    control_mean_p95_ttft_ms=round(mean(ga, "ttft_ms", "p95"), 1),
+                    treatment_mean_p95_ttft_ms=round(mean(gb, "ttft_ms", "p95"), 1),
+                    control_mean_p95_tpot_ms=round(mean(ga, "tpot_ms", "p95"), 2),
+                    treatment_mean_p95_tpot_ms=round(mean(gb, "tpot_ms", "p95"), 2),
+                    control_node=nodes.get(control, ""), treatment_node=nodes.get(treatment, ""))
+                rows.append(row)
+                cells.append(f"{ca:,.0f} → {cb:,.0f} ({row['output_throughput_change_pct']:+.1f}%)")
+            lines.append(f"| `{component}` | `{control}` → `{treatment}` | " + " | ".join(cells) + " |")
+        lines.append("")
     if rows:
         with open(run_dir / "ablation_matrix.csv", "w", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=list(rows[0]))
             writer.writeheader()
             writer.writerows(rows)
-    labels = [f"{w}, {r:g} req/s" for w, r in points]
-    lines = ["| Component added | Control → treatment | " + " | ".join(labels) + " |",
-             "| --- | --- |" + " ---: |" * len(points)]
-    for component, control, treatment in PAIRS:
-        cells = []
-        for workload, rate in points:
-            row = next((r for r in rows if r["component"] == component
-                        and r["workload"] == workload and r["offered_requests_per_s"] == f"{rate:g}"), None)
-            cells.append("—" if row is None else
-                         f"{row['control_mean_output_tok_s']:,.0f} → {row['treatment_mean_output_tok_s']:,.0f} "
-                         f"({row['output_throughput_change_pct']:+.1f}%)")
-        lines.append(f"| `{component}` | `{control}` → `{treatment}` | " + " | ".join(cells) + " |")
     hosts = sorted(set(nodes.values()))
-    lines += ["", f"Mean output tokens/s over the repeats. Nodes: {', '.join(hosts) or 'unknown'}."]
+    lines += [f"Mean output tokens/s over the repeats. Nodes: {', '.join(hosts) or 'unknown'}."]
+    if not_compared:
+        lines += ["", "Not compared:"] + [f"- {p}" for p in not_compared]
     if problems:
         lines += ["", "Problems:"] + [f"- {p}" for p in problems]
     (run_dir / "ablation_matrix.md").write_text("\n".join(lines) + "\n")

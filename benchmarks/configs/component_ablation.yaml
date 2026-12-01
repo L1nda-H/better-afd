@@ -117,6 +117,28 @@ systems:
       optimizations: [dispatch_combine, mla_splits, dc_mailbox, dc_fused_kernels, dc_pingpong]
     server: *tuned_server
 
+  # Leave-one-out: pingpong minus one component. dispatch_combine and
+  # dc_mailbox cannot be removed (dc_pingpong requires both); pingpong minus
+  # dc_pingpong is tuned_moe. Run these with pingpong and tuned_moe in the
+  # same job so every comparison shares a node.
+  pingpong_no_mla:
+    system:
+      <<: *afd
+      optimizations: [dispatch_combine, dc_mailbox, dc_fused_kernels, dc_pingpong]
+    server: *tuned_server
+
+  pingpong_no_fused:
+    system:
+      <<: *afd
+      optimizations: [dispatch_combine, mla_splits, dc_mailbox, dc_pingpong]
+    server: *tuned_server
+
+  pingpong_untuned:
+    system:
+      <<: *afd
+      optimizations: [dispatch_combine, mla_splits, dc_mailbox, dc_fused_kernels, dc_pingpong]
+    server: *role_options
+
   # Branch off mla: FFN expert batching, fire each wave on first arrival.
   # Its lockstep mode matched dispatch_combine + mla_splits within 0.6% tok/s,
   # so mla is the control.
