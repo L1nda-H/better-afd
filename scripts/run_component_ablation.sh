@@ -17,6 +17,8 @@
 #   sbatch scripts/run_component_ablation.sh mla eb_wait0     # some systems
 #   sbatch scripts/run_component_ablation.sh leave_one_out    # pingpong, tuned_moe and
 #                                                             # the three pingpong_no_* systems
+#   sbatch scripts/run_component_ablation.sh head_to_head     # mla, eb_wait0, eb_wait0_tuned,
+#                                                             # fused, tuned_moe, pingpong
 #   AFD_ABLATION_RUN_DIR=results/component_ablation/<old job> sbatch scripts/run_component_ablation.sh
 #                                                             # resume: finished cases are skipped
 #
@@ -52,6 +54,8 @@ if [[ $# -eq 0 ]]; then
     set -- stock_afd dispatch mla mailbox fused tuned_moe pingpong eb_wait0
 elif [[ $# -eq 1 && $1 == leave_one_out ]]; then
     set -- pingpong tuned_moe pingpong_no_mla pingpong_no_fused pingpong_untuned
+elif [[ $# -eq 1 && $1 == head_to_head ]]; then
+    set -- mla eb_wait0 eb_wait0_tuned fused tuned_moe pingpong
 fi
 failed=()
 for system in "$@"; do

@@ -35,9 +35,22 @@ LEAVE_ONE_OUT = [
     ("tuned_moe_tiles", "pingpong_untuned", "pingpong"),
     ("dc_pingpong", "tuned_moe", "pingpong"),
 ]
+# Head-to-head: expert batching vs the dc chain, each at its best stack and
+# measured from the shared mla base, then directly against each other.
+HEAD_TO_HEAD = [
+    ("expert_batching (wait0)", "mla", "eb_wait0"),
+    ("expert_batching (wait0) + tuned tiles", "mla", "eb_wait0_tuned"),
+    ("dc_mailbox + dc_fused_kernels", "mla", "fused"),
+    ("dc_mailbox + dc_fused_kernels + tuned tiles", "mla", "tuned_moe"),
+    ("dc chain + dc_pingpong", "mla", "pingpong"),
+    ("tuned tiles on expert batching", "eb_wait0", "eb_wait0_tuned"),
+    ("pingpong instead of expert batching", "eb_wait0_tuned", "pingpong"),
+]
 SECTIONS = [("Chain: each component added to the system before it", "chain", CHAIN),
             ("Leave-one-out: full pingpong config with vs without each component",
-             "leave_one_out", LEAVE_ONE_OUT)]
+             "leave_one_out", LEAVE_ONE_OUT),
+            ("Head-to-head: expert batching vs dc_pingpong, from the mla base",
+             "head_to_head", HEAD_TO_HEAD)]
 CASE = re.compile(r"(?P<workload>.+)_in\d+_out\d+_r(?P<rate>[\d.]+)_n(?P<n>\d+)_repeat(?P<repeat>\d+)__")
 
 
