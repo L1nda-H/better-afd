@@ -1,5 +1,10 @@
 # Matched 2 Attention + 2 FFN component ablations on four A100s.
 # Run decode_heavy at 128 req/s and prefill_heavy at 48 req/s.
+#
+# Each system adds one component to the one before it (the chain), except
+# eb_wait0, which branches off mla: expert_batching cannot stack with
+# dc_mailbox. scripts/run_component_ablation.sh runs every system in one
+# allocation and scripts/ablation_matrix.py builds the table from the runs.
 model: deepseek-ai/DeepSeek-V2-Lite
 precision: bf16
 seed: 42
@@ -100,10 +105,31 @@ systems:
 
   tuned_moe:
     system: *fused
-    server:
+    server: &tuned_server
       <<: *role_options
       env:
         VLLM_TUNED_CONFIG_FOLDER: ${AFD_REPO}/kernels/fused_moe_tuning/configs
+
+  # FFN serves the two Attention ranks one at a time (AFD_PINGPONG_MIN_ROWS 0).
+  pingpong:
+    system:
+      <<: *afd
+      optimizations: [dispatch_combine, mla_splits, dc_mailbox, dc_fused_kernels, dc_pingpong]
+    server: *tuned_server
+
+  # Branch off mla: FFN expert batching, fire each wave on first arrival.
+  # Its lockstep mode matched dispatch_combine + mla_splits within 0.6% tok/s,
+  # so mla is the control.
+  eb_wait0:
+    system:
+      <<: *afd
+      optimizations: [dispatch_combine, mla_splits, expert_batching]
+      connector_options:
+        connector_extra_config:
+          mode: threshold
+          max_waves: 2
+          max_wait_us: 0
+    server: *role_options
 
 client:
   output_dir: ${AFD_ABLATION_RUN_DIR}
