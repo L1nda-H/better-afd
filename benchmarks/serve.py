@@ -332,7 +332,17 @@ def node_worker(config, node, connector_host):
     entry = next(entry for entry in config["system"]["placement"] if entry["node"] == node)
     log_dir = server_state_path(config).parent
     config["system"]["connector_host"] = connector_host
-    run_roles(config, log_dir, placement=dict(entry, hostname=socket.gethostname()))
+    # Each worker materializes its own runtime copy (prepare() uses a fresh
+    # directory per call, so concurrent workers do not collide). Without this,
+    # placed launches silently ran without system.optimizations.
+    optimization = prepare(config)
+    if optimization is not None:
+        if optimization["digest"] != config["system"]["optimization_digest"]:
+            raise ValueError("Optimization changed after config resolution; retry launch")
+        print(f"Prepared optimizations: {optimization['runtime']}", flush=True)
+        write_json(log_dir / f"optimization-node{node}.json", optimization)
+    run_roles(config, log_dir, placement=dict(entry, hostname=socket.gethostname()),
+              optimization=optimization)
 
 
 def serve_placed(config, config_path):

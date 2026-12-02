@@ -46,11 +46,24 @@ HEAD_TO_HEAD = [
     ("tuned tiles on expert batching", "eb_wait0", "eb_wait0_tuned"),
     ("pingpong instead of expert batching", "eb_wait0_tuned", "pingpong"),
 ]
+# Multinode (multinode_ablation.yaml): each system on one node vs Attention and
+# FFN on separate nodes, then DBO and mla_splits measured on each node count.
+MULTINODE = [
+    ("two nodes (stock AFD)", "stock_afd", "stock_afd_2node"),
+    ("two nodes (DBO)", "afd_dbo", "afd_dbo_2node"),
+    ("two nodes (mla_splits)", "mla_only", "mla_only_2node"),
+    ("DBO, one node", "stock_afd", "afd_dbo"),
+    ("DBO, two nodes", "stock_afd_2node", "afd_dbo_2node"),
+    ("mla_splits, one node", "stock_afd", "mla_only"),
+    ("mla_splits, two nodes", "stock_afd_2node", "mla_only_2node"),
+]
 SECTIONS = [("Chain: each component added to the system before it", "chain", CHAIN),
             ("Leave-one-out: full pingpong config with vs without each component",
              "leave_one_out", LEAVE_ONE_OUT),
             ("Head-to-head: expert batching vs dc_pingpong, from the mla base",
-             "head_to_head", HEAD_TO_HEAD)]
+             "head_to_head", HEAD_TO_HEAD),
+            ("Multinode: one node vs Attention and FFN on separate nodes",
+             "multinode", MULTINODE)]
 CASE = re.compile(r"(?P<workload>.+)_in\d+_out\d+_r(?P<rate>[\d.]+)_n(?P<n>\d+)_repeat(?P<repeat>\d+)__")
 
 
