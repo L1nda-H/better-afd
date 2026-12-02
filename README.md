@@ -7,6 +7,15 @@ described first below; the optimizations and sweeps built on it are in
 [Beyond the baseline](#beyond-the-baseline), and what they found so far is in
 [Results](#results).
 
+**Where things stand.** Stock AFD trails colocated vLLM by 22–39% at high
+load. Six optimizations (a GPU dispatch/combine transport, a mailbox
+transport, fused pack/combine kernels, tuned MLA and MoE kernels, and
+ping-pong scheduling of the two Attention ranks) raise AFD's throughput by
+42% on decode_heavy and 70% on prefill_heavy. Against a colocated server with
+the same kernel tuning, on the same node, the best AFD stack is now 2–7%
+behind ([head-to-head](#best-afd-vs-colocated)). Across two nodes, the network
+costs AFD 7–14%, and DBO with a deadlock fix wins it back.
+
 The baseline runs on one Perlmutter A100 80 GB node (4 GPUs):
 **colocated** vLLM vs **attention–FFN disaggregation (AFD)** with dual-batch
 overlap (DBO) off and on. All three systems get identical requests and arrival
@@ -198,6 +207,14 @@ different code versions never mix.
 | `dc_mailbox` + `dc_fused_kernels` | Double-buffered mailbox transport plus fused Attention-side pack/combine kernels, on top of `dispatch_combine`; always used together | `dc_overlays.yaml` |
 | `expert_batching` | FFN runs routed experts in waves with tunable wait time and token/queue triggers, on top of `dispatch_combine` (not stackable with `dc_mailbox`) | `expert_batching.yaml` |
 | `dc_pingpong` | FFN serves the two Attention ranks one at a time, so one rank's attention overlaps the other's experts; on top of `dc_mailbox` + `dc_fused_kernels` | `component_ablation.yaml` |
+| `dbo_recv_stream` | Attention-side receives on a side stream so DBO doesn't deadlock across nodes; for the stock P2P NCCL connector | `multinode_ablation.yaml` |
+
+`dispatch_combine` and everything built on it use CUDA IPC, so they run on
+one node only. Across nodes, only the stock connector works (with DBO,
+`dbo_recv_stream` and `mla_splits`). Multinode configs load NERSC's
+aws-ofi-nccl plugin, without which NCCL silently falls back to TCP sockets
+(about 6.5x slower per 2 MiB send). They also set `NCCL_GRAPH_REGISTER=0`,
+without which CUDA graph capture of NCCL send/recv fails.
 
 Sweeps run on top of the baseline, each with its own config and batch script.
 Data goes to a matching folder under the shared `runs/`:
@@ -213,6 +230,7 @@ Data goes to a matching folder under the shared `runs/`:
 | Nsight capture of expert batching (wait0 vs lockstep) | `expert_batching_nsys.yaml` | `scripts/profile_expert_batching.sh` | `runs/expert-batching-nsys/` |
 | Component ablation: chain, leave-one-out, expert batching vs pingpong (2A/2F, one node per run) | `component_ablation.yaml` | `scripts/run_component_ablation.sh [leave_one_out \| head_to_head]`, matrix: `scripts/ablation_matrix.py` | `runs/component-ablation/` |
 | Multinode ablation: one node vs Attention and FFN on separate nodes, with DBO and mla_splits (2A/2F) | `multinode_ablation.yaml` | `scripts/run_multinode_ablation.sh`, matrix: `scripts/ablation_matrix.py` | `runs/multinode-ablation/` |
+| Standalone repro of the cross-node DBO deadlock (NCCL only, no server) | | `scripts/run_nccl_dbo_order_repro.sh` (runs `scripts/nccl_dbo_order_repro.py`) | `runs/multinode-ablation/nccl-dbo-repro/` |
 
 To compare two systems point by point, use
 `scripts/compare.py <experiment_a> <experiment_b> -o <dir>`. The baseline
@@ -251,7 +269,8 @@ AFD_PROFILE=1 AFD_PROFILE_OUTPUT=$PSCRATCH/profiles/<name> \
 Every figure below is 1 repeat per point unless it says otherwise, and comes
 from the shared `runs/` folders listed in
 [Beyond the baseline](#beyond-the-baseline). "tok/s" is output tokens per
-second. All systems use 4 GPUs on one node.
+second. All systems use 4 A100 GPUs, on one node except in the two-node
+results at the end.
 
 **Baseline: at high load, AFD has lower throughput than colocated.** Output
 tok/s at the highest rate measured (128 req/s; the chat and
@@ -370,7 +389,33 @@ beats `tuned_moe` by 17%. Job 62377089.
 by a few percent between nodes, and `pingpong`'s two decode repeats differ by
 up to 4.6%, so treat decode differences under about 3% as noise.
 
-**Two nodes: crossing the network costs AFD 7% at decode_heavy@128 and 13%
+An earlier, smaller version of the chain (two Slurm jobs on two nodes, with
+the `dc_pingpong` row taken from a separate run) is in
+[`ablation_matrix/`](ablation_matrix/README.md) with a heatmap figure. It
+agrees on every component except `dc_mailbox` on decode_heavy, whose sign
+changed between repeats there (−1.7%). The table above supersedes it.
+
+### Best AFD vs colocated
+
+**The full AFD stack is 2–7% below colocated, down from 22–39% at
+baseline.** Both systems ran in one Slurm job on one node (job 62309563,
+2 repeats; chat r64 is 1 repeat), both with `mla_splits` and the tuned MoE
+tiles, so the comparison is matched. AFD is 2A/2F with `dispatch_combine`,
+`dc_mailbox`, `dc_fused_kernels` and `dc_pingpong`. Data in
+`runs/afd-vs-colocated/`.
+
+| Point | colocated + tuning | best AFD | AFD vs colocated |
+| --- | ---: | ---: | ---: |
+| chat r48 | 10,832 | 10,618 | −2.0% |
+| chat r64 | 13,821 | 13,539 | −2.0% |
+| chat r160 | 22,846 | 21,741 | −4.8% |
+| chat r256 | 24,954 | 24,118 | −3.4% |
+| decode_heavy r128 | 27,899 | 26,029 | −6.7% |
+| prefill_heavy r48 | 4,251 | 4,092 | −3.7% |
+
+### Two nodes
+
+**Crossing the network costs AFD 7% at decode_heavy@128 and 13%
 at prefill_heavy@48, and DBO wins all of it back once its cross-node deadlock
 is fixed.** `multinode_ablation.yaml` runs 2 Attention + 2 FFN GPUs on one node,
 then Attention on node 0 and FFN on node 1, over Slingshot. Stock DBO
@@ -387,6 +432,43 @@ node. Jobs 62390491 and 62434709; details in
 | DBO, one node | `stock_afd` → `afd_dbo` | −1.9% | 18,120 → 19,627 (+8.3%) | 2,420 → 2,927 (+20.9%) |
 | `mla_splits`, two nodes | `stock_afd_2node` → `mla_only_2node` | +0.2% | 16,875 → 17,936 (+6.3%) | 2,091 → 2,104 (+0.6%) |
 | `dbo_recv_stream` cost, one node | `afd_dbo` → `afd_dbo_recvstream` | +0.0% | 19,627 → 19,274 (−1.8%) | 2,927 → 2,898 (−1.0%) |
+
+The deadlock also reproduces without vLLM:
+`scripts/nccl_dbo_order_repro.py` sends DBO-ordered messages between two
+GPUs. Stock ordering passes up to 4 MiB per message across nodes and hangs
+at 8 MiB (on one node it passes up to 16 MiB). With the side-stream receive,
+1–16 MiB pass on both layouts (jobs 62396289 and 62396562).
+
+### Tried and not adopted
+
+These were run, but their code isn't in this repo, so they can't be rerun
+from `main`.
+
+- **`dc_wait_hybrid`** (expert batching's wait0 policy on the
+  `dc_pingpong` stack: the FFN serves whichever Attention rank arrives first,
+  and merges both when both are ready): below `dc_pingpong` everywhere in the same job
+  (62198759, 2 repeats): −5.5% chat r160, −9.1% chat r256, −8.1%
+  decode_heavy r128, −4.4% prefill_heavy r48. Data in `runs/dc-wait-hybrid/`
+  and `runs/dc-headroom/`.
+- **N-gram speculative decoding** (`spec_ngram`, k=3) on top of the mailbox
+  and fused-kernel stack: no gain under load (job 62075328, 1 repeat). It
+  costs 18% tok/s on chat at 128 req/s and 3% at 64, and is within
+  ±3% at 32 req/s. Data in `runs/spec-ngram/`.
+- **One fused "mega" kernel for the whole FFN step**: didn't work well;
+  there is no run data for it in the shared folder.
+
+### Output correctness
+
+Every comparison checks that both systems got identical requests and
+compares their greedy outputs. Exact-match rates are limited by run-to-run
+noise: the same system run twice matches only about 78–80% of outputs,
+because the random-token prompts have many near-tied tokens. Systems built on
+`dispatch_combine` match the stock systems about 70%, a systematic shift
+most likely from computing the MoE gate on the Attention GPUs (not
+confirmed). A log-probability probe
+found AFD with `dispatch_combine` and stock AFD both within bf16 noise of
+colocated (top-1 agreement 98.7% and 99.1%, with disagreements only at near
+ties), so the transports don't change the model's results.
 
 ## Repository layout
 
@@ -408,6 +490,9 @@ node. Jobs 62390491 and 62434709; details in
 | `scripts/run_*.sh` | Batch jobs for the baseline and each sweep |
 | `scripts/profile_expert_batching.sh` | Batch job: Nsight capture of expert batching |
 | `scripts/nsys_afd_breakdown.py`, `scripts/analyze_profile.py` | Nsight report analysis (see [Profiling with Nsight](#profiling-with-nsight)) |
+| `scripts/ablation_matrix.py` | Builds the component and multinode ablation tables from a run folder |
+| `scripts/nccl_dbo_order_repro.py`, `scripts/run_nccl_dbo_order_repro.sh` | Standalone repro of the cross-node DBO deadlock |
+| `ablation_matrix/` | The earlier component ablation table and heatmap |
 | `results/` | Local job logs (`*.out`) and other run outputs; git-ignored |
 | `setup.sh`, `SETUP.md`, `env.sh`, `activate_ccl.sh` | Environment setup |
 
