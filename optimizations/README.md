@@ -56,6 +56,10 @@ combine with fused kernels; see [dc_fused_kernels/README.md](dc_fused_kernels/RE
 has the FFN serve the Attention ranks one at a time so their attention and
 expert phases overlap; see [dc_pingpong/README.md](dc_pingpong/README.md).
 
+`dbo_recv_stream` (P2pNcclAFDConnector, standalone) moves Attention-side
+receives to a side stream so DBO does not deadlock across nodes; see
+[dbo_recv_stream/README.md](dbo_recv_stream/README.md).
+
 `expert_batching` (after `dispatch_combine`) replaces the FFN-side transport
 with configurable expert waves (wait time, token/queue triggers); it is an
 alternative to `dc_mailbox`/`dc_fused_kernels`, not stackable with them. See

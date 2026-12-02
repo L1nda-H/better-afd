@@ -56,6 +56,10 @@ MULTINODE = [
     ("DBO, two nodes", "stock_afd_2node", "afd_dbo_2node"),
     ("mla_splits, one node", "stock_afd", "mla_only"),
     ("mla_splits, two nodes", "stock_afd_2node", "mla_only_2node"),
+    ("two nodes (DBO + dbo_recv_stream)", "afd_dbo_recvstream", "afd_dbo_recvstream_2node"),
+    ("dbo_recv_stream on DBO, one node", "afd_dbo", "afd_dbo_recvstream"),
+    ("DBO + dbo_recv_stream, one node", "stock_afd", "afd_dbo_recvstream"),
+    ("DBO + dbo_recv_stream, two nodes", "stock_afd_2node", "afd_dbo_recvstream_2node"),
 ]
 SECTIONS = [("Chain: each component added to the system before it", "chain", CHAIN),
             ("Leave-one-out: full pingpong config with vs without each component",
@@ -115,7 +119,9 @@ def main():
     lines = []
     for title, section, pairs in SECTIONS:
         pairs = [p for p in pairs if p[1] in ran or p[2] in ran]
-        if not pairs:
+        if not any(p[1] in ran and p[2] in ran for p in pairs):
+            not_compared += [f"{section} `{c}`: {', '.join(x for x in (a, b) if x not in ran)} "
+                             "not run in this directory" for c, a, b in pairs]
             continue
         labels = [f"{w}, {r:g} req/s" for w, r in points]
         lines += [f"## {title}", "",

@@ -145,6 +145,23 @@ systems:
       placement: *two_nodes
     server: *dbo_options_2node
 
+  # DBO with optimizations/dbo_recv_stream: Attention receives on a side stream
+  # that waits only on the same ubatch's send. afd_dbo_2node deadlocks at
+  # >= 8 MiB per message (decode_heavy@128, prefill_heavy@48; job 62390491,
+  # scripts/nccl_dbo_order_repro.py); this is the fix, with a one-node twin to
+  # show what the side stream itself costs.
+  afd_dbo_recvstream:
+    system:
+      <<: *afd
+      optimizations: [dbo_recv_stream]
+    server: *dbo_options
+  afd_dbo_recvstream_2node:
+    system:
+      <<: *afd
+      optimizations: [dbo_recv_stream]
+      placement: *two_nodes
+    server: *dbo_options_2node
+
   mla_only:
     system:
       <<: *afd

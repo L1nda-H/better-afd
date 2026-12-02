@@ -212,6 +212,7 @@ Data goes to a matching folder under the shared `runs/`:
 | FFN expert batching (wave policies vs lockstep, 2A/2F) | `expert_batching.yaml` | `scripts/run_expert_batching.sh` | `runs/expert-batching/` |
 | Nsight capture of expert batching (wait0 vs lockstep) | `expert_batching_nsys.yaml` | `scripts/profile_expert_batching.sh` | `runs/expert-batching-nsys/` |
 | Component ablation: chain, leave-one-out, expert batching vs pingpong (2A/2F, one node per run) | `component_ablation.yaml` | `scripts/run_component_ablation.sh [leave_one_out \| head_to_head]`, matrix: `scripts/ablation_matrix.py` | `runs/component-ablation/` |
+| Multinode ablation: one node vs Attention and FFN on separate nodes, with DBO and mla_splits (2A/2F) | `multinode_ablation.yaml` | `scripts/run_multinode_ablation.sh`, matrix: `scripts/ablation_matrix.py` | `runs/multinode-ablation/` |
 
 To compare two systems point by point, use
 `scripts/compare.py <experiment_a> <experiment_b> -o <dir>`. The baseline
@@ -369,8 +370,23 @@ beats `tuned_moe` by 17%. Job 62377089.
 by a few percent between nodes, and `pingpong`'s two decode repeats differ by
 up to 4.6%, so treat decode differences under about 3% as noise.
 
-**Two-node AFD** (`multinode.yaml`): only 5-request pilot points exist so far.
-No sweep has been run.
+**Two nodes: crossing the network costs AFD 7% at decode_heavy@128 and 13%
+at prefill_heavy@48, and DBO wins all of it back once its cross-node deadlock
+is fixed.** `multinode_ablation.yaml` runs 2 Attention + 2 FFN GPUs on one node,
+then Attention on node 0 and FFN on node 1, over Slingshot. Stock DBO
+deadlocks across nodes (0/2000 at decode 128). The cause is NCCL sends of
+8 MiB or more waiting on a receive queued behind them on the shared ubatch
+stream. `optimizations/dbo_recv_stream` fixes it and costs at most 2% on one
+node. Jobs 62390491 and 62434709; details in
+`runs/multinode-ablation/README.md`.
+
+| Comparison | Control → treatment | decode_heavy@16 | decode_heavy@128 | prefill_heavy@48 |
+| --- | --- | ---: | ---: | ---: |
+| two nodes, stock AFD | `stock_afd` → `stock_afd_2node` | −0.8% | 18,120 → 16,875 (−6.9%) | 2,420 → 2,091 (−13.6%) |
+| DBO + `dbo_recv_stream`, two nodes | `stock_afd_2node` → `afd_dbo_recvstream_2node` | −1.6% | 16,875 → 18,681 (+10.7%) | 2,091 → 2,566 (+22.7%) |
+| DBO, one node | `stock_afd` → `afd_dbo` | −1.9% | 18,120 → 19,627 (+8.3%) | 2,420 → 2,927 (+20.9%) |
+| `mla_splits`, two nodes | `stock_afd_2node` → `mla_only_2node` | +0.2% | 16,875 → 17,936 (+6.3%) | 2,091 → 2,104 (+0.6%) |
+| `dbo_recv_stream` cost, one node | `afd_dbo` → `afd_dbo_recvstream` | +0.0% | 19,627 → 19,274 (−1.8%) | 2,927 → 2,898 (−1.0%) |
 
 ## Repository layout
 
