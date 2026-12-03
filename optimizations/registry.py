@@ -10,7 +10,7 @@ def selected(config):
         raise ValueError("system.optimizations contains duplicates")
     unknown = set(names) - {"dispatch_combine", "mla_splits", "dc_mailbox", "dc_fused_kernels",
                           "dc_pingpong", "expert_batching",
-                          "dc_wait_hybrid", "dc_int8_experts", "int8_experts"}
+                          "dc_wait_hybrid", "dc_int8_experts", "int8_experts", "dc_ffn_fused"}
     if unknown:
         raise ValueError(f"Unknown optimizations: {sorted(unknown)}")
     return names
