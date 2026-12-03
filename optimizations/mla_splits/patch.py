@@ -73,7 +73,8 @@ def install():
         global _reserved
         original_reserve(self)
         rows = self.vllm_config.scheduler_config.max_num_seqs
-        if getattr(self, "non_causal_multi_token_decode", False):
+        if (getattr(self, "non_causal_multi_token_decode", False)
+                or getattr(self, "spec_multi_token_decode", False)):  # spec_ngram/mla_graphs.py
             rows *= self.reorder_batch_threshold
         default = original_compute(self.model_config.max_model_len,
                                    tm.current_platform.num_compute_units())

@@ -38,14 +38,17 @@ __global__ void publish1_kernel(const U* pointers, U first, U offset, U me, U m,
     Atomic(h[0]).store(tx[slot*n+p], cuda::memory_order_release);
 }
 // Wait for peer p's publication on `slot` and pad its rows [count, bound).
-// stats (optional, 4 words): waits, blocked (p not yet published on entry),
+// stats (optional, 7 words): waits, blocked (p not yet published on entry),
 // out_of_order (blocked while a later, unserved peer had already published),
-// ns spent blocked in out-of-order waits. Used to measure first-arrival headroom.
+// ns spent blocked in out-of-order waits, ns blocked in all waits, ns busy
+// between waits (previous wait's exit to this wait's entry), last exit time.
+// Gaps over IDLE_GAP_NS (no step in flight) count as neither.
 __device__ __forceinline__ U now_ns() {
     U t;
     asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
     return t;
 }
+constexpr U IDLE_GAP_NS = 20000000;  // 20 ms
 __global__ void wait1_kernel(U rxh, U* rx, U slot, U n, U p, U timeout,
                              int* ids, float* weights, U k, U offset, U bound, U* stats) {
     U i = slot*n + p;
@@ -54,11 +57,13 @@ __global__ void wait1_kernel(U rxh, U* rx, U slot, U n, U p, U timeout,
         U* h = line(rxh, i);
         U expected = rx[i] + 1;
         bool blocked = false, later = false;
-        U start = 0;
+        U start = 0, entry = 0;
         if (stats) {
+            entry = now_ns();
+            if (stats[6] && entry - stats[6] < IDLE_GAP_NS) stats[5] += entry - stats[6];
             blocked = Atomic(h[0]).load(cuda::memory_order_acquire) != expected;
             if (blocked) {
-                start = now_ns();
+                start = entry;
                 for (U q=p+1; q<n; ++q) {
                     U j = slot*n + q;
                     later |= Atomic(line(rxh, j)[0]).load(cuda::memory_order_acquire) == rx[j]+1;
@@ -69,7 +74,10 @@ __global__ void wait1_kernel(U rxh, U* rx, U slot, U n, U p, U timeout,
         if (stats) {
             stats[0] += 1;
             stats[1] += blocked;
-            if (later) { stats[2] += 1; stats[3] += now_ns() - start; }
+            U exit = now_ns();
+            if (later) { stats[2] += 1; stats[3] += exit - start; }
+            if (exit - entry < IDLE_GAP_NS) stats[4] += exit - entry;
+            stats[6] = exit;
         }
         rx[i] = expected;
         count = Atomic(h[1]).load(cuda::memory_order_relaxed);

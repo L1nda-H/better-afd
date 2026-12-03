@@ -121,12 +121,16 @@ def install(T, line):
         self.pp_split = split
         if stats_steps and c.is_ffn:
             if getattr(self, "pp_stats", None) is None:
-                self.pp_stats = torch.zeros(4, dtype=torch.int64, device=c.device)
+                self.pp_stats = torch.zeros(7, dtype=torch.int64, device=c.device)
                 self.pp_steps = 0
             self.pp_steps += 1
             if self.pp_steps % stats_steps == 0 and not payload.is_graph_capturing:
-                waits, blocked, ooo, ns = self.pp_stats.tolist()
+                waits, blocked, ooo, ns, wait_ns, busy_ns, _ = self.pp_stats.tolist()
                 if waits:
+                    print(f"dc_pingpong rank {c.world_rank} after {self.pp_steps} steps: "
+                          f"FFN idle {wait_ns / max(wait_ns + busy_ns, 1):.1%} of in-step time "
+                          f"(waiting {wait_ns / 1e9:.2f} s, busy {busy_ns / 1e9:.2f} s)",
+                          file=sys.stderr, flush=True)
                     print(f"dc_pingpong rank {c.world_rank} after {self.pp_steps} steps: "
                           f"{waits} waits, blocked {blocked / waits:.1%}, out-of-order "
                           f"{ooo / waits:.1%} (mean {ns / max(ooo, 1) / 1000:.1f} us each, "
