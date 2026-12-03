@@ -1,0 +1,139 @@
+# Int8 routed experts (plan B from the nsys breakdown), same node, same job:
+# bf16 and int8 for both best colocated and best 2A2F AFD.
+#   colocated_int8  vLLM --quantization experts_int8, switched to W8A8 by
+#                   optimizations/int8_experts (vLLM alone builds W8A16)
+#   a2_f2_int8      optimizations/dc_int8_experts: int8 experts on the FFN role
+#                   only; attention stays bf16
+# Int8 systems read tiles tuned for int8 (kernels/fused_moe_tuning/configs_int8_w8a8,
+# made by scripts/run_int8_experts.sh before serving). GSM8K=1 checks accuracy.
+#
+# Original header (afd_vs_colocated.yaml):
+#   colocated_best  DP4/TP1 + EP4, tuned fused-MoE tiles + mla_splits
+#                   (= kernel_tuning.yaml colocated_both, the best colocated)
+#   a2_f2_best      2A2F: dispatch_combine + mla_splits + dc_mailbox +
+#                   dc_fused_kernels + dc_pingpong, tuned fused-MoE tiles
+# Both get 1024 running requests / 8192 batched tokens in total and the same
+# tuned MoE folder (VLLM_TUNED_CONFIG_FOLDER picks E=16 or E=32 per system).
+#
+#   python3 benchmarks/serve.py --config benchmarks/configs/afd_vs_colocated.yaml --system a2_f2_best --dry-run
+#   CONFIG=benchmarks/configs/afd_vs_colocated.yaml sbatch scripts/run_dc_wait_hybrid.sh
+model: deepseek-ai/DeepSeek-V2-Lite
+precision: bf16
+seed: 42
+total_gpus: 4
+
+workloads:
+  - name: prefill_heavy
+    input_len: 2048
+    output_len: 128
+  - name: chat
+    input_len: 256
+    output_len: 256
+  - name: decode_heavy
+    input_len: 128
+    output_len: 512
+
+num_requests: 2000
+warmup_requests: 5
+# chat r64 is each server's discarded warmup point (per-job Triton cache).
+request_rates: [48, 64, 128, 160, 256]
+repeats: 3
+streaming: true
+
+server:
+  model_path: ${MODEL_PATH}
+  host: 127.0.0.1
+  port: 8000
+  ffn_port: 8001
+  env:
+    VLLM_USE_V2_MODEL_RUNNER: "1"
+    VLLM_USE_FLASHINFER_SAMPLER: "0"
+    HF_HUB_OFFLINE: "1"
+    TRITON_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/triton
+    TORCHINDUCTOR_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/torchinductor
+    VLLM_CACHE_ROOT: /tmp/$USER-afd-$SLURM_JOB_ID/vllm
+    VLLM_TUNED_CONFIG_FOLDER: ${AFD_REPO}/kernels/fused_moe_tuning/configs
+  options:
+    max_model_len: 4096
+    gpu_memory_utilization: 0.85
+    enable_expert_parallel: true
+    api_server_count: 4
+    async_scheduling: true
+    enforce_eager: false
+    compilation_config:
+      cudagraph_mode: FULL_DECODE_ONLY
+    trust_remote_code: true
+    enable_dbo: false
+    enable_prefix_caching: false
+
+x-a2-f2: &a2_f2
+  type: afd
+  plugin_source: ${AFD_WORK}/deps/afd-plugin
+  attention_gpus: 2
+  ffn_gpus: 2
+  attention_data_parallel_size: 2
+  ffn_data_parallel_size: 2
+  connector_host: 127.0.0.1
+  connector_port: 6269
+
+x-a2-f2-server: &a2_f2_server
+  attention_options:
+    max_num_seqs: 512
+    max_num_batched_tokens: 4096
+    max_cudagraph_capture_size: 512
+    data_parallel_rpc_port: 29550
+  ffn_options:
+    max_num_seqs: 512
+    max_num_batched_tokens: 4096
+    max_cudagraph_capture_size: 512
+    data_parallel_rpc_port: 29560
+
+systems:
+  colocated_best:
+    system:
+      type: colocated
+      data_parallel_size: 4
+      optimizations: [mla_splits]
+      plugin_source: ${AFD_WORK}/deps/afd-plugin
+    server:
+      options:
+        max_num_seqs: 256
+        max_num_batched_tokens: 2048
+        max_cudagraph_capture_size: 256
+
+  colocated_int8:
+    system:
+      type: colocated
+      data_parallel_size: 4
+      optimizations: [mla_splits, int8_experts]
+      plugin_source: ${AFD_WORK}/deps/afd-plugin
+    server:
+      env:
+        VLLM_TUNED_CONFIG_FOLDER: ${AFD_REPO}/kernels/fused_moe_tuning/configs_int8_w8a8
+      options:
+        max_num_seqs: 256
+        max_num_batched_tokens: 2048
+        max_cudagraph_capture_size: 256
+        quantization: experts_int8
+
+  a2_f2_best:
+    system:
+      <<: *a2_f2
+      optimizations: [dispatch_combine, mla_splits, dc_mailbox, dc_fused_kernels, dc_pingpong]
+    server: *a2_f2_server
+
+  a2_f2_int8:
+    system:
+      <<: *a2_f2
+      optimizations: [dispatch_combine, mla_splits, dc_mailbox, dc_fused_kernels, dc_pingpong,
+                      dc_int8_experts]
+    server:
+      <<: *a2_f2_server
+      env:
+        VLLM_TUNED_CONFIG_FOLDER: ${AFD_REPO}/kernels/fused_moe_tuning/configs_int8_w8a8
+
+client:
+  output_dir: /global/cfs/cdirs/m4999/team11/runs/int8-experts-v2
+  ready_timeout_s: 900
+  request_timeout_s: 900
+  require_server_manifest: true
