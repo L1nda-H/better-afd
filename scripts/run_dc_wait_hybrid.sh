@@ -51,16 +51,6 @@ for s in "${systems[@]}"; do
 done
 [[ ${#systems[@]} -gt 0 ]] || systems=("${ALL_SYSTEMS[@]}")
 
-stop_vllm() {
-  for _ in $(seq 60); do
-    pgrep -u "$USER" -f 'vllm serve|VLLM::' >/dev/null || return 0
-    sleep 2
-  done
-  echo "killing leftover vLLM processes" >&2
-  pkill -KILL -u "$USER" -f 'vllm serve|VLLM::' || true
-  sleep 5
-}
-
 # client <server_pid> <workload:rate> [extra run_benchmark args]
 client() {
   local server_pid=$1 point=$2; shift 2
@@ -104,7 +94,6 @@ run_system() {
   echo "===== $system: done, status $status ($(date))"
   kill -TERM "$server_pid" 2>/dev/null || true
   wait "$server_pid" 2>/dev/null || true
-  stop_vllm
   return "$status"
 }
 

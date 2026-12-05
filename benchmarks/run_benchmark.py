@@ -112,6 +112,8 @@ def sharegpt_prompts(config, workload, count, warmup):
 
 
 def make_requests(config, workload, count, token_ids, served_model, warmup=False):
+    if count == 0:
+        return []
     # Independent of system, rate and repeat so comparisons reuse exact inputs.
     rng = random.Random(stable_seed(config["seed"], workload["name"] + str(warmup)))
     if dataset_of(workload) == "sharegpt":
