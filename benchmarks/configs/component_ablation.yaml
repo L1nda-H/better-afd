@@ -1,0 +1,167 @@
+# Matched 2 Attention + 2 FFN component ablations on four A100s.
+# Run decode_heavy at 128 req/s and prefill_heavy at 48 req/s.
+#
+# Each system adds one component to the one before it (the chain), except
+# eb_wait0 (and eb_wait0_tuned), which branch off mla: expert_batching cannot
+# stack with dc_mailbox. scripts/run_component_ablation.sh runs every system in
+# one allocation and scripts/ablation_matrix.py builds the table from the runs.
+model: deepseek-ai/DeepSeek-V2-Lite
+precision: bf16
+seed: 42
+total_gpus: 4
+
+workloads:
+  - name: decode_heavy
+    input_len: 128
+    output_len: 512
+  - name: prefill_heavy
+    input_len: 2048
+    output_len: 128
+
+num_requests: 2000
+warmup_requests: 5
+request_rates: [48, 128]
+repeats: 2
+streaming: true
+
+server:
+  model_path: ${MODEL_PATH}
+  host: 127.0.0.1
+  port: 16800
+  ffn_port: 16801
+  env:
+    VLLM_USE_V2_MODEL_RUNNER: "1"
+    VLLM_USE_FLASHINFER_SAMPLER: "0"
+    HF_HUB_OFFLINE: "1"
+    TRITON_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/triton
+    TORCHINDUCTOR_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/torchinductor
+    VLLM_CACHE_ROOT: /tmp/$USER-afd-$SLURM_JOB_ID/vllm
+  options:
+    max_model_len: 4096
+    gpu_memory_utilization: 0.85
+    enable_expert_parallel: true
+    api_server_count: 4
+    async_scheduling: true
+    enforce_eager: false
+    compilation_config:
+      mode: 0
+      cudagraph_mode: FULL_DECODE_ONLY
+    trust_remote_code: true
+    enable_dbo: false
+    enable_prefix_caching: false
+
+x-afd: &afd
+  type: afd
+  plugin_source: ${AFD_WORK}/deps/afd-plugin
+  attention_gpus: 2
+  ffn_gpus: 2
+  attention_data_parallel_size: 2
+  ffn_data_parallel_size: 2
+  connector_host: 127.0.0.1
+  connector_port: 16369
+
+x-role-options: &role_options
+  attention_options:
+    max_num_seqs: 512
+    max_num_batched_tokens: 4096
+    max_cudagraph_capture_size: 512
+    data_parallel_rpc_port: 16550
+  ffn_options:
+    max_num_seqs: 512
+    max_num_batched_tokens: 4096
+    max_cudagraph_capture_size: 512
+    data_parallel_rpc_port: 16560
+
+systems:
+  stock_afd:
+    system:
+      <<: *afd
+      connector: P2pNcclAFDConnector
+    server: *role_options
+
+  dispatch:
+    system:
+      <<: *afd
+      optimizations: [dispatch_combine]
+    server: *role_options
+
+  mla:
+    system:
+      <<: *afd
+      optimizations: [dispatch_combine, mla_splits]
+    server: *role_options
+
+  mailbox:
+    system:
+      <<: *afd
+      optimizations: [dispatch_combine, mla_splits, dc_mailbox]
+    server: *role_options
+
+  fused:
+    system: &fused
+      <<: *afd
+      optimizations: [dispatch_combine, mla_splits, dc_mailbox, dc_fused_kernels]
+    server: *role_options
+
+  tuned_moe:
+    system: *fused
+    server: &tuned_server
+      <<: *role_options
+      env:
+        VLLM_TUNED_CONFIG_FOLDER: ${AFD_REPO}/kernels/fused_moe_tuning/configs
+
+  # FFN serves the two Attention ranks one at a time (AFD_PINGPONG_MIN_ROWS 0).
+  pingpong:
+    system:
+      <<: *afd
+      optimizations: [dispatch_combine, mla_splits, dc_mailbox, dc_fused_kernels, dc_pingpong]
+    server: *tuned_server
+
+  # Leave-one-out: pingpong minus one component. dispatch_combine and
+  # dc_mailbox cannot be removed (dc_pingpong requires both); pingpong minus
+  # dc_pingpong is tuned_moe. Run these with pingpong and tuned_moe in the
+  # same job so every comparison shares a node.
+  pingpong_no_mla:
+    system:
+      <<: *afd
+      optimizations: [dispatch_combine, dc_mailbox, dc_fused_kernels, dc_pingpong]
+    server: *tuned_server
+
+  pingpong_no_fused:
+    system:
+      <<: *afd
+      optimizations: [dispatch_combine, mla_splits, dc_mailbox, dc_pingpong]
+    server: *tuned_server
+
+  pingpong_untuned:
+    system:
+      <<: *afd
+      optimizations: [dispatch_combine, mla_splits, dc_mailbox, dc_fused_kernels, dc_pingpong]
+    server: *role_options
+
+  # Branch off mla: FFN expert batching, fire each wave on first arrival.
+  # Its lockstep mode matched dispatch_combine + mla_splits within 0.6% tok/s,
+  # so mla is the control.
+  eb_wait0:
+    system: &eb_wait0
+      <<: *afd
+      optimizations: [dispatch_combine, mla_splits, expert_batching]
+      connector_options:
+        connector_extra_config:
+          mode: threshold
+          max_waves: 2
+          max_wait_us: 0
+    server: *role_options
+
+  # Head-to-head: eb_wait0 with pingpong's tuned MoE tiles, so expert batching
+  # and dc_pingpong are each compared at their best stack (they cannot stack
+  # with each other: expert_batching replaces dc_mailbox's transport).
+  eb_wait0_tuned:
+    system: *eb_wait0
+    server: *tuned_server
+
+client:
+  output_dir: ${AFD_ABLATION_RUN_DIR}
+  ready_timeout_s: 420
+  request_timeout_s: 600
+  require_server_manifest: true

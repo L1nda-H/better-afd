@@ -112,6 +112,57 @@ warm-up. The single-run sweep's "wait0 decode TTFT +49%" (286 vs 192 ms) is
 well inside this spread, and wait0 was the lowest and steadiest of the three in
 the repeats.
 
+### Nsight profile (wait0 vs lockstep)
+
+One nsys capture per system, each serving prefill_heavy r48 then chat r160
+with 400 requests per case (`benchmarks/configs/expert_batching_nsys.yaml`):
+
+    sbatch scripts/profile_expert_batching.sh   # REPEATS=N for a fresh capture; done repeats are skipped
+    python3 scripts/nsys_afd_breakdown.py <profiles>/a2_f2_eb_wait0.sqlite <profiles>/a2_f2_eb_lockstep.sqlite
+
+Reports: `runs/expert-batching-nsys/profiles/`, from repeat 4. The `run1`–`run3`
+subfolders hold earlier captures whose FFN trace is incomplete; don't use them.
+The breakdown splits each rank's GPU time inside the case's measurement
+window into peer wait (spin kernels waiting on the other role), MoE,
+other eager kernels and CUDA-graph launches. Values are % of the window,
+averaged over the 2 ranks of a role.
+
+**prefill_heavy r48**, where waves act:
+
+| | lockstep | wait0 |
+|---|---|---|
+| tok/s (4 profiled repeats) | 2547–2584 | 3018–3167 |
+| measurement window | 20.0 s | 16.2 s |
+| FFN peer wait | 40.3% | 14.0% |
+| FFN MoE busy | 32.9% | 51.4% |
+| Attention peer wait | 40.0% | 26.6% |
+| `fused_moe_kernel` launches / FFN rank | 5456 | 10906 |
+| mean `fused_moe_kernel` time | 1009 µs | 565 µs |
+| total MoE GPU time / FFN rank | 5.51 s | 6.17 s |
+
+Wait0 runs each eager step's experts as two half-size passes, one per
+attention source, each started as soon as its source arrives. That doubles
+the MoE launches and costs 12% more MoE GPU time in total, because a pass
+of half the rows takes more than half the time. In exchange, FFN idle time
+falls from 40% to 14% of the window and attention idle time from 40% to
+27%, so the same 400 requests finish in 16.2 s instead of 20.0 s. That is
+consistent with the +28% at this point in the timing runs.
+
+**chat r160**: under the profiler wait0 shows no gain. Its tok/s is
+12273–12286 in three of four repeats (11332 in the fourth) against lockstep's
+11464–12350, and its TTFT p50 is ~480 ms against ~190 ms. In the 2000-request
+timing runs, wait0 was +7.4% tok/s and −28% TTFT p50 at this point. The
+cause of the difference is not established. Candidates: the 400-request case
+is mostly ramp-up, and nsys overhead hits chat's many small launches. Don't
+read chat timings from profiled runs.
+
+Two artifacts to ignore when reading the full timeline:
+- each FFN rank's first `gather_kernel` can run for tens of seconds during
+  startup, while the FFN waits for attention to finish initializing;
+- attention and FFN workers both report devices 0 and 1, because each role
+  has its own `CUDA_VISIBLE_DEVICES`; tell them apart by kernels (`flash_fwd_kernel`
+  vs `fused_moe_kernel`), as `nsys_afd_breakdown.py` does.
+
 ### Full sweep (1 repeat per point)
 
 All policies, overlay digest `ab704e8e` (the later logging-only change moved

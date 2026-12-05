@@ -1,0 +1,13 @@
+component,control,treatment,workload,offered_requests_per_s,requests_per_repeat,repeats,control_tok_s_r1,control_tok_s_r2,treatment_tok_s_r1,treatment_tok_s_r2,control_mean_output_tok_s,treatment_mean_output_tok_s,output_throughput_change_pct,control_mean_p95_ttft_ms,treatment_mean_p95_ttft_ms,control_mean_p95_tpot_ms,treatment_mean_p95_tpot_ms,slurm_job,node,source
+dispatch_combine,stock_afd,dispatch,decode_heavy,128,2000,2,18229.668,18277.671,20567.679,20589.793,18253.669,20578.736,12.7375,19066.405,15129.492,51.719,45.168,62342476,nid200376,matched_benchmark
+dispatch_combine,stock_afd,dispatch,prefill_heavy,48,2000,2,2399.647,2420.59,2602.091,2603.701,2410.118,2602.896,7.9987,58582.346,51173.997,195.281,181.541,62342476,nid200376,matched_benchmark
+mla_splits,dispatch,mla,decode_heavy,128,2000,2,20567.679,20589.793,21979.928,21984.085,20578.736,21982.006,6.819,15129.492,13753.407,45.168,42.295,62342476,nid200376,matched_benchmark
+mla_splits,dispatch,mla,prefill_heavy,48,2000,2,2602.091,2603.701,2598.429,2598.965,2602.896,2598.697,-0.1613,51173.997,51402.656,181.541,181.888,62342476,nid200376,matched_benchmark
+dc_mailbox,mla,mailbox,decode_heavy,128,2000,2,21768.012,22105.757,21983.889,21162.668,21936.884,21573.279,-1.6575,13888.168,14995.753,42.717,44.118,62342603,nid200485,matched_benchmark
+dc_mailbox,mla,mailbox,prefill_heavy,48,2000,2,2606.6,2604.181,2645.766,2664.398,2605.391,2655.082,1.9072,51224.829,49544.134,181.552,178.138,62342603,nid200485,matched_benchmark
+dc_fused_kernels,mailbox,fused,decode_heavy,128,2000,2,21983.889,21162.668,23235.532,23198.052,21573.279,23216.792,7.6183,14995.753,12396.966,44.118,39.709,62342603,nid200485,matched_benchmark
+dc_fused_kernels,mailbox,fused,prefill_heavy,48,2000,2,2645.766,2664.398,2805.182,2801.358,2655.082,2803.27,5.5813,49544.134,44739.602,178.138,168.378,62342603,nid200485,matched_benchmark
+tuned_moe_tiles,fused,tuned_moe,decode_heavy,128,2000,2,23235.532,23198.052,23380.571,23686.353,23216.792,23533.462,1.364,12396.966,13309.595,39.709,39.134,62342603,nid200485,matched_benchmark
+tuned_moe_tiles,fused,tuned_moe,prefill_heavy,48,2000,2,2805.182,2801.358,3049.226,3050.547,2803.27,3049.886,8.7974,44739.602,37773.784,168.378,154.722,62342603,nid200485,matched_benchmark
+dc_pingpong,tuned_moe,tuned_moe + dc_pingpong,decode_heavy,128,2000,2,22736.31,22747.98,24799.75,25428.37,22742.145,25114.06,10.4296,,,,,,,reported in b0d8382
+dc_pingpong,tuned_moe,tuned_moe + dc_pingpong,prefill_heavy,48,2000,2,2964.75,2964.74,3871.11,3960.06,2964.745,3915.585,32.0716,,,,,,,reported in b0d8382

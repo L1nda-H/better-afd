@@ -89,10 +89,18 @@ def wait_for_port(host, port, timeout=120):
         time.sleep(2)
 
 
-def stop_processes(processes, signum=signal.SIGTERM, timeout=15):
+def stop_processes(processes, signum=signal.SIGTERM, timeout=15, leader_only=False):
+    """Signal each process group, then SIGKILL groups still alive after `timeout`.
+
+    leader_only signals just the group leader (vllm serve) so it can shut its
+    children down in order; the SIGKILL fallback still covers the whole group.
+    """
     for process in processes:
         try:
-            os.killpg(process.pid, signum)
+            if leader_only:
+                process.send_signal(signum)
+            else:
+                os.killpg(process.pid, signum)
         except ProcessLookupError:
             pass
     deadline = time.monotonic() + timeout
@@ -162,7 +170,7 @@ def handle_signals():
 
 
 @contextmanager
-def managed_processes(signum=signal.SIGTERM, timeout=15):
+def managed_processes(signum=signal.SIGTERM, timeout=15, leader_only=False):
     processes = []
     with handle_signals():
         try:
@@ -170,7 +178,7 @@ def managed_processes(signum=signal.SIGTERM, timeout=15):
         finally:
             for sig in (signal.SIGTERM, signal.SIGINT):
                 signal.signal(sig, signal.SIG_IGN)
-            stop_processes(processes, signum, timeout)
+            stop_processes(processes, signum, timeout, leader_only)
 
 
 def monitor(processes, log_dir):
@@ -248,10 +256,23 @@ def run_roles(config, log_dir, on_start=None, placement=None, optimization=None)
     env = worker_environment(config)
     if optimization is not None:
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [optimization["runtime"], env.get("PYTHONPATH")]))
-    worker_profile = os.environ.get("AFD_PROFILE", "0") == "1" and placement is not None
+    profiling = os.environ.get("AFD_PROFILE", "0") == "1"
+    worker_profile = profiling and placement is not None
+    launcher_profile = profiling and placement is None  # one nsys around serve.py
     stop_signal = signal.SIGINT if worker_profile else signal.SIGTERM
-    stop_timeout = 120 if worker_profile else 15
-    with ExitStack() as stack, managed_processes(stop_signal, stop_timeout) as processes:
+    stop_timeout = 120 if profiling else 15
+    if launcher_profile:
+        # Under nsys, a worker that is killed loses the CUDA trace buffers that
+        # are not full yet (FFN ranks lost tens of seconds). By default vLLM
+        # force-kills its engine and worker processes at once on shutdown, and
+        # SIGTERM to the whole group hits every worker directly. Give each level
+        # a grace period and signal only vllm serve, so workers exit normally
+        # and nsys collects their buffers.
+        env["VLLM_WORKER_SHUTDOWN_TIMEOUT_SECONDS"] = "30"
+        for command in commands:
+            command["argv"] = command["argv"] + ["--shutdown-timeout", "30"]
+    with ExitStack() as stack, managed_processes(stop_signal, stop_timeout,
+                                                 leader_only=launcher_profile) as processes:
         commands = [profile_command(command, log_dir, placement) for command in commands]
         for command in commands:
             if placement is not None:
@@ -311,7 +332,17 @@ def node_worker(config, node, connector_host):
     entry = next(entry for entry in config["system"]["placement"] if entry["node"] == node)
     log_dir = server_state_path(config).parent
     config["system"]["connector_host"] = connector_host
-    run_roles(config, log_dir, placement=dict(entry, hostname=socket.gethostname()))
+    # Each worker materializes its own runtime copy (prepare() uses a fresh
+    # directory per call, so concurrent workers do not collide). Without this,
+    # placed launches silently ran without system.optimizations.
+    optimization = prepare(config)
+    if optimization is not None:
+        if optimization["digest"] != config["system"]["optimization_digest"]:
+            raise ValueError("Optimization changed after config resolution; retry launch")
+        print(f"Prepared optimizations: {optimization['runtime']}", flush=True)
+        write_json(log_dir / f"optimization-node{node}.json", optimization)
+    run_roles(config, log_dir, placement=dict(entry, hostname=socket.gethostname()),
+              optimization=optimization)
 
 
 def serve_placed(config, config_path):

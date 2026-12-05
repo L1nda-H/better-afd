@@ -45,10 +45,5 @@ compare() {  # compare <label-a> <dir-a> <label-b> <dir-b>
 compare afd "$afd" colocated "$colocated"
 compare afd_dbo "$afd_dbo" colocated "$colocated"
 compare afd_dbo "$afd_dbo" afd "$afd"
-cat <<EOF
-
-Comparison written to $OUT. To publish it:
-  git add $OUT
-  git commit -m "Add baseline comparison"
-  git push origin alice
-EOF
+echo
+echo "Comparison written to $OUT."

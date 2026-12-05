@@ -49,6 +49,23 @@ server:
     TORCHINDUCTOR_CACHE_DIR: /tmp/$USER-afd-$SLURM_JOB_ID/torchinductor
     VLLM_CACHE_ROOT: /tmp/$USER-afd-$SLURM_JOB_ID/vllm
 
+    # Slingshot RDMA for NCCL: without NERSC's aws-ofi-nccl plugin, NCCL
+    # silently falls back to TCP sockets across nodes (~6.5x slower per 2 MiB
+    # send, measured 2026-12-01). Settings from `module load nccl`; 2.24.3 is
+    # the cu12 plugin build (vLLM keeps PyTorch's own NCCL).
+    LD_LIBRARY_PATH: /global/common/software/nersc9/nccl/2.24.3/plugin/lib:${LD_LIBRARY_PATH}
+    NCCL_NET: AWS Libfabric
+    NCCL_SOCKET_IFNAME: hsn
+    NCCL_CROSS_NIC: "2"
+    NCCL_NET_GDR_LEVEL: PHB
+    FI_CXI_DISABLE_HOST_REGISTER: "1"
+    FI_CXI_RDZV_THRESHOLD: "0"
+    # NCCL's default user-buffer registration fails inside CUDA graph capture with
+    # these plugins ('operation failed due to a previous error during capture');
+    # with it off, capture works and keeps GPU Direct RDMA (2 MiB one-way in a
+    # graph: 151 us vs 1179 us over sockets, measured 2026-12-01).
+    NCCL_GRAPH_REGISTER: "0"
+
   options:
     max_model_len: 4096
     gpu_memory_utilization: 0.85

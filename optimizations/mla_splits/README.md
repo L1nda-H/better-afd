@@ -75,5 +75,8 @@ It works for both `colocated` and `afd` systems; `configure()` rejects any other
   `results/`). Run it with `scripts/run_kernel_tuning.sh`.
 - End-to-end ablation: `benchmarks/configs/kernel_tuning.yaml` (systems
   `*_splits` and `*_both`), run by `scripts/run_kernel_ablation.sh`. The output
-  goes to `/global/cfs/cdirs/m4999/team11/runs/kernel-tuning`. As of this
-  writing the runs are partial and no end-to-end summary exists yet.
+  goes to `/global/cfs/cdirs/m4999/team11/runs/kernel-tuning`. Only the
+  `*_splits` systems have run (1 repeat). Against the same system without
+  `mla_splits`, they gain +6.1% / +7.8% tok/s at chat r160 (colocated / AFD),
+  +8.0% / +8.5% at prefill_heavy r48, and +2.0% at decode_heavy r128
+  (colocated only). The `*_moe` and `*_both` systems have no results yet.
