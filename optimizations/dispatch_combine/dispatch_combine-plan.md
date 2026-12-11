@@ -10,8 +10,8 @@ Inspected installation:
 
 - vLLM: `0.30.0+cu129`.
 - AFD plugin: `39017a137d7809bd0ab7cda4a86697e2a6b7a522`.
-- Plugin root: `/pscratch/sd/l/llh87/better-afd-work/deps/afd-plugin`.
-- vLLM root: `/pscratch/sd/l/llh87/better-afd-work/envs/serve/lib/python3.12/site-packages/vllm`.
+- Plugin root: `$AFD_WORK/deps/afd-plugin`.
+- vLLM root: `$AFD_WORK/envs/serve/lib/python3.12/site-packages/vllm`.
 
 All plugin paths below are relative to the plugin root.
 

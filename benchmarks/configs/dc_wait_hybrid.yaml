@@ -1,14 +1,13 @@
 # Three FFN schedules that overlap the two 2A2F Attention DP ranks:
 #   a2_f2_pingpong  dc_pingpong on dispatch_combine + mla_splits + dc_mailbox +
 #                   dc_fused_kernels: serve sources one at a time, rank order
-#   a2_f2_eb_wait0  Alice's expert_batching wait0 on dispatch_combine +
+#   a2_f2_eb_wait0  expert_batching wait0 on dispatch_combine +
 #                   mla_splits (cannot stack with mailbox/fused); waves on
-#                   eager steps only (in_graphs: false, her recommendation)
+#                   eager steps only (in_graphs: false)
 #   a2_f2_hybrid    dc_wait_hybrid on the pingpong stack: wait0's first-arrival
 #                   waves on the mailbox transport, also in graph decode
-# Server settings are identical (Alice's expert_batching.yaml); only the
-# optimization list differs. Workloads match expert_batching.yaml so wait0
-# numbers can be checked against hers.
+# Server settings and workloads match expert_batching.yaml for comparison
+# with the wait0 results.
 #
 #   python3 benchmarks/serve.py --config benchmarks/configs/dc_wait_hybrid.yaml --system a2_f2_hybrid --dry-run
 #   sbatch scripts/run_dc_wait_hybrid.sh
